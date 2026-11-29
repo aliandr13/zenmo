@@ -20,6 +20,10 @@ public class CategoryJdbcRepository implements CategoryRepository {
     private static final String DELETE_BY_ID = "DELETE FROM category WHERE id = ?";
     private static final String INSERT = "INSERT INTO category (id, user_id, name, parent_id, color, created_at) VALUES (?, ?, ?, ?, ?, ?)";
     private static final String COUNT_BY_USER_ID_AND_NAME = "SELECT COUNT(1) FROM category WHERE user_id = ? AND LOWER(name) = LOWER(?)";
+    private static final String COUNT_BY_USER_ID_AND_NAME_EXCLUDING_ID =
+            "SELECT COUNT(1) FROM category WHERE user_id = ? AND LOWER(name) = LOWER(?) AND id <> ?";
+    private static final String UPDATE =
+            "UPDATE category SET name = ?, parent_id = ?, color = ? WHERE id = ? AND user_id = ?";
     private static final String COUNT_BY_ID_AND_USER = "SELECT COUNT(id) FROM category WHERE id = ? AND user_id = ?";
     private static final String GET_BY_ID_AND_USER = "SELECT * FROM category WHERE id = ? AND user_id = ?";
     private static final String GET_BY_USER = "SELECT * FROM category WHERE user_id = ? ORDER BY name";
@@ -50,6 +54,12 @@ public class CategoryJdbcRepository implements CategoryRepository {
     }
 
     @Override
+    public boolean existsByUserIdAndNameIgnoreCaseAndIdNot(UUID userId, String name, UUID excludeId) {
+        Long count = jdbc.queryForObject(COUNT_BY_USER_ID_AND_NAME_EXCLUDING_ID, Long.class, userId, name, excludeId);
+        return count != null && count > 0;
+    }
+
+    @Override
     public void save(Category category) {
         jdbc.update(INSERT,
                 category.getId(),
@@ -58,6 +68,16 @@ public class CategoryJdbcRepository implements CategoryRepository {
                 category.getParentId(),
                 category.getColor(),
                 Timestamp.from(category.getCreatedAt()));
+    }
+
+    @Override
+    public void update(Category category) {
+        jdbc.update(UPDATE,
+                category.getName(),
+                category.getParentId(),
+                category.getColor(),
+                category.getId(),
+                category.getUserId());
     }
 
     @Override

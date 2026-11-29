@@ -31,12 +31,22 @@ public interface CategoryRepository {
     boolean existsByUserIdAndNameIgnoreCase(UUID userId, String name);
 
     /**
+     * Returns whether another category (with an id other than {@code excludeId}) has the given name for the user.
+     */
+    boolean existsByUserIdAndNameIgnoreCaseAndIdNot(UUID userId, String name, UUID excludeId);
+
+    /**
      * Saves a category.
      */
     void save(Category category);
 
     /**
-     * Deletes a category by id.
+     * Updates name, parent and color of an existing category owned by the category's user.
+     */
+    void update(Category category);
+
+    /**
+     * Deletes a category by id; the database cascades the delete to its subcategories.
      */
     void deleteById(UUID id);
 }

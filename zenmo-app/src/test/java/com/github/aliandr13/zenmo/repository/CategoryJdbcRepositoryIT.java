@@ -11,10 +11,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -131,6 +133,46 @@ class CategoryJdbcRepositoryIT {
     }
 
     @Test
+    void existsByUserIdAndNameIgnoreCaseAndIdNot_ignoresTheCategoryItself() {
+        UUID foodId = UUID.randomUUID();
+        UUID travelId = UUID.randomUUID();
+        repository.save(sampleCategoryBuilder(foodId, USER_A).name("Food").build());
+        repository.save(sampleCategoryBuilder(travelId, USER_A).name("Travel").build());
+
+        assertThat(repository.existsByUserIdAndNameIgnoreCaseAndIdNot(USER_A, "FOOD", foodId)).isFalse();
+        assertThat(repository.existsByUserIdAndNameIgnoreCaseAndIdNot(USER_A, "food", travelId)).isTrue();
+        assertThat(repository.existsByUserIdAndNameIgnoreCaseAndIdNot(USER_B, "Food", travelId)).isFalse();
+    }
+
+    @Test
+    void update_changesNameParentAndColor_keepsCreatedAt() {
+        UUID parentId = UUID.randomUUID();
+        UUID categoryId = UUID.randomUUID();
+        Instant created = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        repository.save(sampleCategoryBuilder(parentId, USER_A).name("Parent").build());
+        repository.save(sampleCategoryBuilder(categoryId, USER_A).name("Old").color("#fff").createdAt(created).build());
+
+        repository.update(sampleCategoryBuilder(categoryId, USER_A)
+                .name("New").parentId(parentId).color("#000").build());
+
+        Category c = repository.findByIdAndUserId(categoryId, USER_A).orElseThrow();
+        assertThat(c.getName()).isEqualTo("New");
+        assertThat(c.getParentId()).isEqualTo(parentId);
+        assertThat(c.getColor()).isEqualTo("#000");
+        assertThat(c.getCreatedAt()).isEqualTo(created);
+    }
+
+    @Test
+    void update_doesNothingForAnotherUsersCategory() {
+        UUID categoryId = UUID.randomUUID();
+        repository.save(sampleCategoryBuilder(categoryId, USER_A).name("Mine").build());
+
+        repository.update(sampleCategoryBuilder(categoryId, USER_B).name("Hijacked").build());
+
+        assertThat(repository.findByIdAndUserId(categoryId, USER_A).orElseThrow().getName()).isEqualTo("Mine");
+    }
+
+    @Test
     void deleteById_removesRow() {
         UUID categoryId = UUID.randomUUID();
         repository.save(sampleCategory(categoryId, USER_A));
@@ -138,6 +180,41 @@ class CategoryJdbcRepositoryIT {
         repository.deleteById(categoryId);
 
         assertThat(repository.findByIdAndUserId(categoryId, USER_A)).isEmpty();
+    }
+
+    @Test
+    void save_rejectsNameDifferingOnlyInCaseForSameUser() {
+        repository.save(sampleCategoryBuilder(UUID.randomUUID(), USER_A).name("Food").build());
+
+        assertThatThrownBy(() -> repository.save(sampleCategoryBuilder(UUID.randomUUID(), USER_A).name("food").build()))
+                .isInstanceOf(DuplicateKeyException.class);
+    }
+
+    @Test
+    void save_allowsSameNameForDifferentUsers() {
+        repository.save(sampleCategoryBuilder(UUID.randomUUID(), USER_A).name("Food").build());
+        repository.save(sampleCategoryBuilder(UUID.randomUUID(), USER_B).name("food").build());
+
+        assertThat(repository.findByUserIdOrderByName(USER_B)).extracting(Category::getName).containsExactly("food");
+    }
+
+    @Test
+    void deleteById_cascadesToChildren() {
+        UUID parentId = UUID.randomUUID();
+        UUID childId = UUID.randomUUID();
+        UUID grandchildId = UUID.randomUUID();
+        UUID unrelatedId = UUID.randomUUID();
+        repository.save(sampleCategoryBuilder(parentId, USER_A).name("Parent").build());
+        repository.save(sampleCategoryBuilder(childId, USER_A).name("Child").parentId(parentId).build());
+        repository.save(sampleCategoryBuilder(grandchildId, USER_A).name("Grandchild").parentId(childId).build());
+        repository.save(sampleCategoryBuilder(unrelatedId, USER_A).name("Unrelated").build());
+
+        repository.deleteById(parentId);
+
+        assertThat(repository.findByIdAndUserId(parentId, USER_A)).isEmpty();
+        assertThat(repository.findByIdAndUserId(childId, USER_A)).isEmpty();
+        assertThat(repository.findByIdAndUserId(grandchildId, USER_A)).isEmpty();
+        assertThat(repository.findByIdAndUserId(unrelatedId, USER_A)).isPresent();
     }
 
     private Category sampleCategory(UUID id, UUID userId) {
