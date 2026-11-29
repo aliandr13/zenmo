@@ -21,7 +21,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import org.mockito.ArgumentCaptor;
 
 @ExtendWith(MockitoExtension.class)
 class CategoryServiceTest {
@@ -101,6 +104,78 @@ class CategoryServiceTest {
         assertThatThrownBy(() -> categoryService.create(request))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("already exists");
+    }
+
+    @Test
+    void updateMergesRequestOntoExistingCategory() {
+        UUID userId = UUID.randomUUID();
+        UUID categoryId = UUID.randomUUID();
+        UUID parentId = UUID.randomUUID();
+        Instant created = Instant.parse("2026-01-01T00:00:00Z");
+        given(authFacade.currentUser()).willReturn(new CurrentUser(userId, "user@example.com"));
+        given(categoryRepository.findByIdAndUserId(categoryId, userId)).willReturn(
+                Optional.of(new Category(categoryId, userId, "Food", null, "#ffffff", created)));
+        given(categoryRepository.existsByUserIdAndNameIgnoreCaseAndIdNot(userId, "Groceries", categoryId))
+                .willReturn(false);
+
+        CategoryResponse response = categoryService.update(
+                categoryId, new CategoryRequest("Groceries", parentId, "#00aa00"));
+
+        ArgumentCaptor<Category> captor = ArgumentCaptor.forClass(Category.class);
+        verify(categoryRepository).update(captor.capture());
+        Category saved = captor.getValue();
+        assertThat(saved.getId()).isEqualTo(categoryId);
+        assertThat(saved.getUserId()).isEqualTo(userId);
+        assertThat(saved.getName()).isEqualTo("Groceries");
+        assertThat(saved.getParentId()).isEqualTo(parentId);
+        assertThat(saved.getColor()).isEqualTo("#00aa00");
+        assertThat(saved.getCreatedAt()).isEqualTo(created);
+        assertThat(response.name()).isEqualTo("Groceries");
+        assertThat(response.color()).isEqualTo("#00aa00");
+    }
+
+    @Test
+    void updateThrowsWhenCategoryNotFoundForUser() {
+        UUID userId = UUID.randomUUID();
+        UUID categoryId = UUID.randomUUID();
+        given(authFacade.currentUser()).willReturn(new CurrentUser(userId, "user@example.com"));
+        given(categoryRepository.findByIdAndUserId(categoryId, userId)).willReturn(Optional.empty());
+
+        assertThatThrownBy(() -> categoryService.update(categoryId, new CategoryRequest("Food", null, null)))
+                .isInstanceOf(NotFoundException.class)
+                .hasMessageContaining("Category not found");
+        verify(categoryRepository, never()).update(any(Category.class));
+    }
+
+    @Test
+    void updateThrowsWhenNameTakenByAnotherCategory() {
+        UUID userId = UUID.randomUUID();
+        UUID categoryId = UUID.randomUUID();
+        given(authFacade.currentUser()).willReturn(new CurrentUser(userId, "user@example.com"));
+        given(categoryRepository.findByIdAndUserId(categoryId, userId)).willReturn(
+                Optional.of(new Category(categoryId, userId, "Food", null, null, Instant.now())));
+        given(categoryRepository.existsByUserIdAndNameIgnoreCaseAndIdNot(userId, "Travel", categoryId))
+                .willReturn(true);
+
+        assertThatThrownBy(() -> categoryService.update(categoryId, new CategoryRequest("Travel", null, null)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("already exists");
+        verify(categoryRepository, never()).update(any(Category.class));
+    }
+
+    @Test
+    void updateThrowsWhenCategoryIsItsOwnParent() {
+        UUID userId = UUID.randomUUID();
+        UUID categoryId = UUID.randomUUID();
+        given(authFacade.currentUser()).willReturn(new CurrentUser(userId, "user@example.com"));
+        given(categoryRepository.findByIdAndUserId(categoryId, userId)).willReturn(
+                Optional.of(new Category(categoryId, userId, "Food", null, null, Instant.now())));
+
+        assertThatThrownBy(() -> categoryService.update(categoryId, new CategoryRequest("Food", categoryId, null)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("own parent");
+        verify(categoryRepository, never()).existsByUserIdAndNameIgnoreCaseAndIdNot(any(), anyString(), any());
+        verify(categoryRepository, never()).update(any(Category.class));
     }
 
     @Test

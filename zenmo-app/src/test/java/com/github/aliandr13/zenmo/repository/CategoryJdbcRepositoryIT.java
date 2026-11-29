@@ -131,6 +131,46 @@ class CategoryJdbcRepositoryIT {
     }
 
     @Test
+    void existsByUserIdAndNameIgnoreCaseAndIdNot_ignoresTheCategoryItself() {
+        UUID foodId = UUID.randomUUID();
+        UUID travelId = UUID.randomUUID();
+        repository.save(sampleCategoryBuilder(foodId, USER_A).name("Food").build());
+        repository.save(sampleCategoryBuilder(travelId, USER_A).name("Travel").build());
+
+        assertThat(repository.existsByUserIdAndNameIgnoreCaseAndIdNot(USER_A, "FOOD", foodId)).isFalse();
+        assertThat(repository.existsByUserIdAndNameIgnoreCaseAndIdNot(USER_A, "food", travelId)).isTrue();
+        assertThat(repository.existsByUserIdAndNameIgnoreCaseAndIdNot(USER_B, "Food", travelId)).isFalse();
+    }
+
+    @Test
+    void update_changesNameParentAndColor_keepsCreatedAt() {
+        UUID parentId = UUID.randomUUID();
+        UUID categoryId = UUID.randomUUID();
+        Instant created = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        repository.save(sampleCategoryBuilder(parentId, USER_A).name("Parent").build());
+        repository.save(sampleCategoryBuilder(categoryId, USER_A).name("Old").color("#fff").createdAt(created).build());
+
+        repository.update(sampleCategoryBuilder(categoryId, USER_A)
+                .name("New").parentId(parentId).color("#000").build());
+
+        Category c = repository.findByIdAndUserId(categoryId, USER_A).orElseThrow();
+        assertThat(c.getName()).isEqualTo("New");
+        assertThat(c.getParentId()).isEqualTo(parentId);
+        assertThat(c.getColor()).isEqualTo("#000");
+        assertThat(c.getCreatedAt()).isEqualTo(created);
+    }
+
+    @Test
+    void update_doesNothingForAnotherUsersCategory() {
+        UUID categoryId = UUID.randomUUID();
+        repository.save(sampleCategoryBuilder(categoryId, USER_A).name("Mine").build());
+
+        repository.update(sampleCategoryBuilder(categoryId, USER_B).name("Hijacked").build());
+
+        assertThat(repository.findByIdAndUserId(categoryId, USER_A).orElseThrow().getName()).isEqualTo("Mine");
+    }
+
+    @Test
     void deleteById_removesRow() {
         UUID categoryId = UUID.randomUUID();
         repository.save(sampleCategory(categoryId, USER_A));

@@ -75,6 +75,32 @@ public class CategoryService {
     }
 
     /**
+     * Updates name, parent and color of a category owned by the current user.
+     */
+    @Transactional
+    public CategoryResponse update(UUID id, CategoryRequest request) {
+        CurrentUser user = authFacade.currentUser();
+        Category existing = categoryRepository.findByIdAndUserId(id, user.userId())
+                .orElseThrow(() -> new NotFoundException("Category not found"));
+        if (id.equals(request.parentId())) {
+            throw new IllegalArgumentException("Category cannot be its own parent");
+        }
+        if (categoryRepository.existsByUserIdAndNameIgnoreCaseAndIdNot(user.userId(), request.name(), id)) {
+            throw new IllegalArgumentException("Category with this name already exists");
+        }
+        Category merged = Category.builder()
+                .id(existing.getId())
+                .userId(existing.getUserId())
+                .name(request.name())
+                .parentId(request.parentId())
+                .color(request.color())
+                .createdAt(existing.getCreatedAt())
+                .build();
+        categoryRepository.update(merged);
+        return CategoryResponse.from(merged);
+    }
+
+    /**
      * Deletes a category by id for the current user.
      */
     @Transactional
