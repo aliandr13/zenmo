@@ -217,6 +217,16 @@
                     <mutators>STRONGER</mutators>
                     <testStrengthThreshold>80</testStrengthThreshold>
                 </configuration>
+                <!-- Runs on `verify` (after the integration tests); skipped with -DskipTests or -DskipPitest. -->
+                <executions>
+                    <execution>
+                        <id>mutation-tests</id>
+                        <phase>verify</phase>
+                        <goals>
+                            <goal>mutationCoverage</goal>
+                        </goals>
+                    </execution>
+                </executions>
             </plugin>
             <plugin>
                 <groupId>org.springframework.boot</groupId>
