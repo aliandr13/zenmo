@@ -59,6 +59,7 @@ public class CategoryService {
     @Transactional
     public CategoryResponse create(CategoryRequest request) {
         CurrentUser user = authFacade.currentUser();
+        validateParent(request.parentId(), null, user.userId());
         if (categoryRepository.existsByUserIdAndNameIgnoreCase(user.userId(), request.name())) {
             throw new IllegalArgumentException("Category with this name already exists");
         }
@@ -82,9 +83,7 @@ public class CategoryService {
         CurrentUser user = authFacade.currentUser();
         Category existing = categoryRepository.findByIdAndUserId(id, user.userId())
                 .orElseThrow(() -> new NotFoundException("Category not found"));
-        if (id.equals(request.parentId())) {
-            throw new IllegalArgumentException("Category cannot be its own parent");
-        }
+        validateParent(request.parentId(), id, user.userId());
         if (categoryRepository.existsByUserIdAndNameIgnoreCaseAndIdNot(user.userId(), request.name(), id)) {
             throw new IllegalArgumentException("Category with this name already exists");
         }
@@ -110,5 +109,21 @@ public class CategoryService {
             throw new NotFoundException("Category not found");
         }
         categoryRepository.deleteById(id);
+    }
+
+    /**
+     * Ensures the parent (if any) is not the category itself and is owned by the user. A missing parent and one owned
+     * by another user get the same message so category ids of other users are not disclosed.
+     */
+    private void validateParent(UUID parentId, UUID selfId, UUID userId) {
+        if (parentId == null) {
+            return;
+        }
+        if (parentId.equals(selfId)) {
+            throw new IllegalArgumentException("Category cannot be its own parent");
+        }
+        if (!categoryRepository.existsByIdAndUserId(parentId, userId)) {
+            throw new IllegalArgumentException("Parent category not found");
+        }
     }
 }

@@ -91,6 +91,36 @@ class CategoryServiceTest {
 
         assertThat(response.name()).isEqualTo("Food");
         verify(categoryRepository).save(any(Category.class));
+        verify(categoryRepository, never()).existsByIdAndUserId(any(), any());
+    }
+
+    @Test
+    void createPersistsCategoryWithOwnedParent() {
+        UUID userId = UUID.randomUUID();
+        UUID parentId = UUID.randomUUID();
+        given(authFacade.currentUser()).willReturn(new CurrentUser(userId, "user@example.com"));
+        given(categoryRepository.existsByIdAndUserId(parentId, userId)).willReturn(true);
+        given(categoryRepository.existsByUserIdAndNameIgnoreCase(userId, "Groceries")).willReturn(false);
+
+        CategoryResponse response = categoryService.create(new CategoryRequest("Groceries", parentId, null));
+
+        ArgumentCaptor<Category> captor = ArgumentCaptor.forClass(Category.class);
+        verify(categoryRepository).save(captor.capture());
+        assertThat(captor.getValue().getParentId()).isEqualTo(parentId);
+        assertThat(response.name()).isEqualTo("Groceries");
+    }
+
+    @Test
+    void createThrowsWhenParentNotFoundForUser() {
+        UUID userId = UUID.randomUUID();
+        UUID parentId = UUID.randomUUID();
+        given(authFacade.currentUser()).willReturn(new CurrentUser(userId, "user@example.com"));
+        given(categoryRepository.existsByIdAndUserId(parentId, userId)).willReturn(false);
+
+        assertThatThrownBy(() -> categoryService.create(new CategoryRequest("Groceries", parentId, null)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Parent category not found");
+        verify(categoryRepository, never()).save(any(Category.class));
     }
 
     @Test
@@ -115,6 +145,7 @@ class CategoryServiceTest {
         given(authFacade.currentUser()).willReturn(new CurrentUser(userId, "user@example.com"));
         given(categoryRepository.findByIdAndUserId(categoryId, userId)).willReturn(
                 Optional.of(new Category(categoryId, userId, "Food", null, "#ffffff", created)));
+        given(categoryRepository.existsByIdAndUserId(parentId, userId)).willReturn(true);
         given(categoryRepository.existsByUserIdAndNameIgnoreCaseAndIdNot(userId, "Groceries", categoryId))
                 .willReturn(false);
 
@@ -174,6 +205,23 @@ class CategoryServiceTest {
         assertThatThrownBy(() -> categoryService.update(categoryId, new CategoryRequest("Food", categoryId, null)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("own parent");
+        verify(categoryRepository, never()).existsByUserIdAndNameIgnoreCaseAndIdNot(any(), anyString(), any());
+        verify(categoryRepository, never()).update(any(Category.class));
+    }
+
+    @Test
+    void updateThrowsWhenParentNotFoundForUser() {
+        UUID userId = UUID.randomUUID();
+        UUID categoryId = UUID.randomUUID();
+        UUID parentId = UUID.randomUUID();
+        given(authFacade.currentUser()).willReturn(new CurrentUser(userId, "user@example.com"));
+        given(categoryRepository.findByIdAndUserId(categoryId, userId)).willReturn(
+                Optional.of(new Category(categoryId, userId, "Food", null, null, Instant.now())));
+        given(categoryRepository.existsByIdAndUserId(parentId, userId)).willReturn(false);
+
+        assertThatThrownBy(() -> categoryService.update(categoryId, new CategoryRequest("Food", parentId, null)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Parent category not found");
         verify(categoryRepository, never()).existsByUserIdAndNameIgnoreCaseAndIdNot(any(), anyString(), any());
         verify(categoryRepository, never()).update(any(Category.class));
     }
