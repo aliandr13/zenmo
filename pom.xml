@@ -47,7 +47,9 @@
     </dependencyManagement>
 
     <!-- Checkstyle runs in every module on `validate`. checkstyle.xml lives in the repository root; the root is
-         located via the `.mvn/` marker directory, so this works from any module, with `-f`, and in Docker. -->
+         located via the `.mvn/` marker directory, so this works from any module, with `-f`, and in Docker.
+         TODO: on the move to Maven 4, replace ${maven.multiModuleProjectDirectory} (internal, deprecated there and
+         possibly unset by IDE-embedded runners) with ${session.rootDirectory}. -->
     <build>
         <plugins>
             <plugin>

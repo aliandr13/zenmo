@@ -211,6 +211,8 @@
                     </targetClasses>
                     <targetTests>
                         <param>com.github.aliandr13.zenmo.*Test</param>
+                        <!-- JUnit 5 @Nested inner classes -->
+                        <param>com.github.aliandr13.zenmo.*Test$*</param>
                     </targetTests>
                     <mutators>STRONGER</mutators>
                     <testStrengthThreshold>80</testStrengthThreshold>
