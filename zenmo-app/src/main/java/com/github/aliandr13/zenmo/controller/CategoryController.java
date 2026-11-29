@@ -66,7 +66,8 @@ public class CategoryController {
     }
 
     /**
-     * Deletes a category by id.
+     * Deletes a category by id. Its subcategories (at any depth) are deleted too, and transactions in any deleted
+     * category become uncategorized.
      */
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> delete(@PathVariable UUID id) {

@@ -180,6 +180,25 @@ class CategoryJdbcRepositoryIT {
         assertThat(repository.findByIdAndUserId(categoryId, USER_A)).isEmpty();
     }
 
+    @Test
+    void deleteById_cascadesToChildren() {
+        UUID parentId = UUID.randomUUID();
+        UUID childId = UUID.randomUUID();
+        UUID grandchildId = UUID.randomUUID();
+        UUID unrelatedId = UUID.randomUUID();
+        repository.save(sampleCategoryBuilder(parentId, USER_A).name("Parent").build());
+        repository.save(sampleCategoryBuilder(childId, USER_A).name("Child").parentId(parentId).build());
+        repository.save(sampleCategoryBuilder(grandchildId, USER_A).name("Grandchild").parentId(childId).build());
+        repository.save(sampleCategoryBuilder(unrelatedId, USER_A).name("Unrelated").build());
+
+        repository.deleteById(parentId);
+
+        assertThat(repository.findByIdAndUserId(parentId, USER_A)).isEmpty();
+        assertThat(repository.findByIdAndUserId(childId, USER_A)).isEmpty();
+        assertThat(repository.findByIdAndUserId(grandchildId, USER_A)).isEmpty();
+        assertThat(repository.findByIdAndUserId(unrelatedId, USER_A)).isPresent();
+    }
+
     private Category sampleCategory(UUID id, UUID userId) {
         return sampleCategoryBuilder(id, userId).build();
     }

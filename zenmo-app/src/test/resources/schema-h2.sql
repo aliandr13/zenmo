@@ -38,7 +38,7 @@ CREATE TABLE category
     id         VARCHAR(36) PRIMARY KEY,
     user_id    VARCHAR(36)  NOT NULL REFERENCES app_user (id) ON DELETE CASCADE,
     name       VARCHAR(255) NOT NULL,
-    parent_id  VARCHAR(36)  REFERENCES category (id) ON DELETE SET NULL,
+    parent_id  VARCHAR(36)  REFERENCES category (id) ON DELETE CASCADE,
     color      VARCHAR(50),
     created_at TIMESTAMP    NOT NULL,
     CONSTRAINT category_unique_name_per_user UNIQUE (user_id, name)

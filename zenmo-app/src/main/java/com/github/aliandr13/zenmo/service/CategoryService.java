@@ -100,7 +100,8 @@ public class CategoryService {
     }
 
     /**
-     * Deletes a category by id for the current user.
+     * Deletes a category by id for the current user. Its subcategories (at any depth) are deleted too by the
+     * {@code ON DELETE CASCADE} on {@code category.parent_id}; their transactions become uncategorized.
      */
     @Transactional
     public void delete(UUID id) {

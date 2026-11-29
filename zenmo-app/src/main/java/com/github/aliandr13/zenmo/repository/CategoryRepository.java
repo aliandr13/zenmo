@@ -46,7 +46,7 @@ public interface CategoryRepository {
     void update(Category category);
 
     /**
-     * Deletes a category by id.
+     * Deletes a category by id; the database cascades the delete to its subcategories.
      */
     void deleteById(UUID id);
 }
