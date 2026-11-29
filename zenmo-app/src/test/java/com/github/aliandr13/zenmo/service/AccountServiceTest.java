@@ -15,6 +15,8 @@ import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -317,5 +319,44 @@ class AccountServiceTest {
 
         verifyNoMoreInteractions(accountRepository);
     }
-}
 
+    @ParameterizedTest
+    @CsvSource({"1, 31", "31, 1"})
+    void createCreditAccountAcceptsBoundaryDays(int paymentDueDay, int closingDay) {
+        given(authFacade.currentUser()).willReturn(new CurrentUser(UUID.randomUUID(), "user@example.com"));
+
+        AccountResponse response = accountService.create(creditRequest(paymentDueDay, closingDay));
+
+        assertThat(response.paymentDueDay()).isEqualTo(paymentDueDay);
+        assertThat(response.closingDay()).isEqualTo(closingDay);
+        verify(accountRepository).save(any(Account.class));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"0, 5", "32, 5", "10, 0", "10, 32"})
+    void createThrowsWhenCreditDayOutOfRange(int paymentDueDay, int closingDay) {
+        given(authFacade.currentUser()).willReturn(new CurrentUser(UUID.randomUUID(), "user@example.com"));
+
+        assertThatThrownBy(() -> accountService.create(creditRequest(paymentDueDay, closingDay)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("paymentDueDay and closingDay must be between 1 and 31");
+
+        verifyNoMoreInteractions(accountRepository);
+    }
+
+    @Test
+    void createThrowsWhenCreditMissingPaymentDueDay() {
+        given(authFacade.currentUser()).willReturn(new CurrentUser(UUID.randomUUID(), "user@example.com"));
+
+        assertThatThrownBy(() -> accountService.create(creditRequest(null, 5)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("CREDIT accounts require");
+
+        verifyNoMoreInteractions(accountRepository);
+    }
+
+    private static AccountRequest creditRequest(Integer paymentDueDay, Integer closingDay) {
+        return new AccountRequest(
+                "Visa", AccountType.CREDIT, "USD", new BigDecimal("5000.00"), null, null, paymentDueDay, closingDay);
+    }
+}

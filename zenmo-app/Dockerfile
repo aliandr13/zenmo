@@ -3,7 +3,7 @@
 # Backend image for zenmo-app (Spring Boot).
 #
 # Build context must be the repository root so Maven can resolve the parent POM
-# (zenmo-parent) and checkstyle.xml next to it:
+# (zenmo-parent), checkstyle.xml and the .mvn/ root marker next to it:
 #   docker build -f zenmo-app/Dockerfile -t backend .
 #
 # If a Dockerfile symlink exists at the repository root, you can use:
@@ -19,6 +19,7 @@ WORKDIR /build
 # Layer cache: resolve dependencies from POMs only before copying sources, so code
 # changes do not invalidate downloaded dependencies.
 COPY pom.xml checkstyle.xml ./
+COPY .mvn .mvn
 COPY zenmo-app/pom.xml zenmo-app/
 
 RUN mvn -f zenmo-app/pom.xml -B dependency:go-offline -DskipTests

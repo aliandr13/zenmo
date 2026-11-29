@@ -3,6 +3,12 @@ package com.github.aliandr13.zenmo.migrate;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.output.MigrateResult;
 
+/**
+ * Standalone Flyway migration runner: applies {@code db/migration} scripts and exits with status 1 on failure.
+ *
+ * <p>Connection settings come from environment variables ({@code ZENMO_DATASOURCE_URL}, {@code _USERNAME},
+ * {@code _PASSWORD}), then system properties ({@code zenmo.datasource.*}), then local dev defaults.
+ */
 public final class MigrateMain {
 
     private MigrateMain() {
