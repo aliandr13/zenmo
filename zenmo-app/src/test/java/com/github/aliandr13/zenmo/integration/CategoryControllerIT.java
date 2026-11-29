@@ -87,6 +87,18 @@ class CategoryControllerIT {
     }
 
     @Test
+    void createTrimsNameAndRejectsWhitespaceVariant() {
+        String token = loginAndGetToken();
+
+        CategoryResponse created = create(token, new CategoryRequest(" Food ", null, null));
+        assertThat(created.name()).isEqualTo("Food");
+        assertThat(get(token, created.id()).name()).isEqualTo("Food");
+
+        assertThatThrownBy(() -> create(token, new CategoryRequest("food ", null, null)))
+                .isInstanceOf(HttpClientErrorException.BadRequest.class);
+    }
+
+    @Test
     void createRejectsParentOwnedByAnotherUser() {
         String tokenB = loginAndGetToken();
         CategoryResponse foreign = create(tokenB, new CategoryRequest("B Food", null, null));

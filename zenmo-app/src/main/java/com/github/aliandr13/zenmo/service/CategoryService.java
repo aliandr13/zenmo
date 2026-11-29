@@ -7,6 +7,7 @@ import com.github.aliandr13.zenmo.common.NotFoundException;
 import com.github.aliandr13.zenmo.repository.CategoryRepository;
 import com.github.aliandr13.zenmo.security.AuthFacade;
 import com.github.aliandr13.zenmo.security.CurrentUser;
+import com.github.aliandr13.zenmo.utils.StringUtils;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -54,19 +55,20 @@ public class CategoryService {
     }
 
     /**
-     * Creates a new category for the current user.
+     * Creates a new category for the current user. The name is trimmed before the uniqueness check and save.
      */
     @Transactional
     public CategoryResponse create(CategoryRequest request) {
         CurrentUser user = authFacade.currentUser();
+        String name = StringUtils.trimToEmpty(request.name());
         validateParent(request.parentId(), null, user.userId());
-        if (categoryRepository.existsByUserIdAndNameIgnoreCase(user.userId(), request.name())) {
+        if (categoryRepository.existsByUserIdAndNameIgnoreCase(user.userId(), name)) {
             throw new IllegalArgumentException("Category with this name already exists");
         }
         Category category = new Category(
                 UUID.randomUUID(),
                 user.userId(),
-                request.name(),
+                name,
                 request.parentId(),
                 request.color(),
                 Instant.now()
@@ -76,21 +78,23 @@ public class CategoryService {
     }
 
     /**
-     * Updates name, parent and color of a category owned by the current user.
+     * Updates name, parent and color of a category owned by the current user. The name is trimmed before the
+     * uniqueness check and save.
      */
     @Transactional
     public CategoryResponse update(UUID id, CategoryRequest request) {
         CurrentUser user = authFacade.currentUser();
+        String name = StringUtils.trimToEmpty(request.name());
         Category existing = categoryRepository.findByIdAndUserId(id, user.userId())
                 .orElseThrow(() -> new NotFoundException("Category not found"));
         validateParent(request.parentId(), id, user.userId());
-        if (categoryRepository.existsByUserIdAndNameIgnoreCaseAndIdNot(user.userId(), request.name(), id)) {
+        if (categoryRepository.existsByUserIdAndNameIgnoreCaseAndIdNot(user.userId(), name, id)) {
             throw new IllegalArgumentException("Category with this name already exists");
         }
         Category merged = Category.builder()
                 .id(existing.getId())
                 .userId(existing.getUserId())
-                .name(request.name())
+                .name(name)
                 .parentId(request.parentId())
                 .color(request.color())
                 .createdAt(existing.getCreatedAt())

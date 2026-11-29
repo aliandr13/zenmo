@@ -95,6 +95,20 @@ class CategoryServiceTest {
     }
 
     @Test
+    void createTrimsName() {
+        UUID userId = UUID.randomUUID();
+        given(authFacade.currentUser()).willReturn(new CurrentUser(userId, "user@example.com"));
+        given(categoryRepository.existsByUserIdAndNameIgnoreCase(userId, "Food")).willReturn(false);
+
+        CategoryResponse response = categoryService.create(new CategoryRequest("  Food  ", null, null));
+
+        ArgumentCaptor<Category> captor = ArgumentCaptor.forClass(Category.class);
+        verify(categoryRepository).save(captor.capture());
+        assertThat(captor.getValue().getName()).isEqualTo("Food");
+        assertThat(response.name()).isEqualTo("Food");
+    }
+
+    @Test
     void createPersistsCategoryWithOwnedParent() {
         UUID userId = UUID.randomUUID();
         UUID parentId = UUID.randomUUID();
@@ -163,6 +177,24 @@ class CategoryServiceTest {
         assertThat(saved.getCreatedAt()).isEqualTo(created);
         assertThat(response.name()).isEqualTo("Groceries");
         assertThat(response.color()).isEqualTo("#00aa00");
+    }
+
+    @Test
+    void updateTrimsName() {
+        UUID userId = UUID.randomUUID();
+        UUID categoryId = UUID.randomUUID();
+        given(authFacade.currentUser()).willReturn(new CurrentUser(userId, "user@example.com"));
+        given(categoryRepository.findByIdAndUserId(categoryId, userId)).willReturn(
+                Optional.of(new Category(categoryId, userId, "Food", null, null, Instant.now())));
+        given(categoryRepository.existsByUserIdAndNameIgnoreCaseAndIdNot(userId, "Groceries", categoryId))
+                .willReturn(false);
+
+        CategoryResponse response = categoryService.update(categoryId, new CategoryRequest(" Groceries\t", null, null));
+
+        ArgumentCaptor<Category> captor = ArgumentCaptor.forClass(Category.class);
+        verify(categoryRepository).update(captor.capture());
+        assertThat(captor.getValue().getName()).isEqualTo("Groceries");
+        assertThat(response.name()).isEqualTo("Groceries");
     }
 
     @Test
