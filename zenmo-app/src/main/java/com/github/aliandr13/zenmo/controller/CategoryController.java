@@ -57,7 +57,8 @@ public class CategoryController {
     }
 
     /**
-     * Updates an existing category.
+     * Updates an existing category. This is a full replace: an omitted {@code parentId} or {@code color} is cleared,
+     * so clients must send the current values back to keep them.
      */
     @PutMapping("/{id}")
     public ResponseEntity<CategoryResponse> update(

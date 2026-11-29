@@ -79,7 +79,7 @@ public class CategoryService {
 
     /**
      * Updates name, parent and color of a category owned by the current user. The name is trimmed before the
-     * uniqueness check and save.
+     * uniqueness check and save. Full replace: a {@code null} parent or color in the request clears the stored value.
      */
     @Transactional
     public CategoryResponse update(UUID id, CategoryRequest request) {
