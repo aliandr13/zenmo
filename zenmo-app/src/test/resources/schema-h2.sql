@@ -41,7 +41,9 @@ CREATE TABLE category
     parent_id  VARCHAR(36)  REFERENCES category (id) ON DELETE CASCADE,
     color      VARCHAR(50),
     created_at TIMESTAMP    NOT NULL,
-    CONSTRAINT category_unique_name_per_user UNIQUE (user_id, name)
+    -- H2 cannot index LOWER(name); Postgres (V4) uses a unique index on (user_id, LOWER(name)) instead.
+    name_lower VARCHAR(255) GENERATED ALWAYS AS (LOWER(name)),
+    CONSTRAINT category_unique_lower_name_per_user UNIQUE (user_id, name_lower)
 );
 
 CREATE TABLE refresh_token

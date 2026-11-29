@@ -5,8 +5,9 @@ CREATE TABLE category
     name       TEXT        NOT NULL,
     parent_id  UUID REFERENCES category (id) ON DELETE CASCADE,
     color      TEXT,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CONSTRAINT category_unique_name_per_user UNIQUE (user_id, name)
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 CREATE INDEX category_user_id_idx ON category (user_id);
+-- Category names are unique per user, ignoring case (matches CategoryJdbcRepository's LOWER(name) checks).
+CREATE UNIQUE INDEX category_unique_lower_name_per_user ON category (user_id, LOWER(name));

@@ -11,10 +11,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -178,6 +180,22 @@ class CategoryJdbcRepositoryIT {
         repository.deleteById(categoryId);
 
         assertThat(repository.findByIdAndUserId(categoryId, USER_A)).isEmpty();
+    }
+
+    @Test
+    void save_rejectsNameDifferingOnlyInCaseForSameUser() {
+        repository.save(sampleCategoryBuilder(UUID.randomUUID(), USER_A).name("Food").build());
+
+        assertThatThrownBy(() -> repository.save(sampleCategoryBuilder(UUID.randomUUID(), USER_A).name("food").build()))
+                .isInstanceOf(DuplicateKeyException.class);
+    }
+
+    @Test
+    void save_allowsSameNameForDifferentUsers() {
+        repository.save(sampleCategoryBuilder(UUID.randomUUID(), USER_A).name("Food").build());
+        repository.save(sampleCategoryBuilder(UUID.randomUUID(), USER_B).name("food").build());
+
+        assertThat(repository.findByUserIdOrderByName(USER_B)).extracting(Category::getName).containsExactly("food");
     }
 
     @Test

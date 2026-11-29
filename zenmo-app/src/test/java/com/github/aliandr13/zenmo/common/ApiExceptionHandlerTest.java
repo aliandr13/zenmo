@@ -4,6 +4,8 @@ import com.github.aliandr13.zenmo.auth.InvalidRefreshTokenException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
@@ -149,6 +151,39 @@ class ApiExceptionHandlerTest {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         assertThat(response.getBody()).isNotNull();
         assertThat(response.getBody().message()).contains("bad arg");
+    }
+
+    @Test
+    void handleDuplicateKeyReturnsConflictWithoutDatabaseDetails() {
+        DuplicateKeyException ex = new DuplicateKeyException("violates category_unique_lower_name_per_user");
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        given(request.getRequestURI()).willReturn("/api/categories");
+
+        ResponseEntity<ApiError> response = handler.handleDuplicateKey(ex, request);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        ApiError body = response.getBody();
+        assertThat(body).isNotNull();
+        assertThat(body.status()).isEqualTo(HttpStatus.CONFLICT.value());
+        assertThat(body.path()).isEqualTo("/api/categories");
+        assertThat(body.message()).isEqualTo("A record with these values already exists");
+    }
+
+    @Test
+    void handleDataIntegrityViolationReturnsBadRequestWithoutDatabaseDetails() {
+        DataIntegrityViolationException ex =
+                new DataIntegrityViolationException("violates foreign key category_parent_id_fkey");
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        given(request.getRequestURI()).willReturn("/api/categories");
+
+        ResponseEntity<ApiError> response = handler.handleDataIntegrityViolation(ex, request);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        ApiError body = response.getBody();
+        assertThat(body).isNotNull();
+        assertThat(body.status()).isEqualTo(HttpStatus.BAD_REQUEST.value());
+        assertThat(body.path()).isEqualTo("/api/categories");
+        assertThat(body.message()).isEqualTo("Invalid data");
     }
 
     @Test

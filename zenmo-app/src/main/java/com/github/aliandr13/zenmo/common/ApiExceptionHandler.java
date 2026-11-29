@@ -7,6 +7,8 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
@@ -108,6 +110,29 @@ public class ApiExceptionHandler {
     public ResponseEntity<ApiError> handleIllegalArgument(
             IllegalArgumentException ex, HttpServletRequest request) {
         return error(HttpStatus.BAD_REQUEST, ex.getMessage(), request.getRequestURI(), null);
+    }
+
+    /**
+     * Handles unique constraint violations (e.g. two concurrent requests creating the same name). The database
+     * message is logged, not returned, so SQL and constraint names are not exposed.
+     */
+    @ExceptionHandler(DuplicateKeyException.class)
+    public ResponseEntity<ApiError> handleDuplicateKey(
+            DuplicateKeyException ex, HttpServletRequest request) {
+        log.warn("Duplicate key at {}: {}", request.getRequestURI(), ex.getMostSpecificCause().getMessage());
+        return error(HttpStatus.CONFLICT, "A record with these values already exists", request.getRequestURI(), null);
+    }
+
+    /**
+     * Handles other database integrity violations (foreign key, check constraint, value too long). The database
+     * message is logged, not returned.
+     */
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<ApiError> handleDataIntegrityViolation(
+            DataIntegrityViolationException ex, HttpServletRequest request) {
+        log.warn("Data integrity violation at {}: {}", request.getRequestURI(),
+                ex.getMostSpecificCause().getMessage());
+        return error(HttpStatus.BAD_REQUEST, "Invalid data", request.getRequestURI(), null);
     }
 
     /**
