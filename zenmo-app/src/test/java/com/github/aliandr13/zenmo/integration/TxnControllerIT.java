@@ -4,6 +4,8 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.github.aliandr13.zenmo.account.dto.AccountRequest;
 import com.github.aliandr13.zenmo.account.dto.AccountResponse;
 import com.github.aliandr13.zenmo.auth.dto.LoginRequest;
+import com.github.aliandr13.zenmo.category.dto.CategoryRequest;
+import com.github.aliandr13.zenmo.category.dto.CategoryResponse;
 import com.github.aliandr13.zenmo.auth.dto.RegisterRequest;
 import com.github.aliandr13.zenmo.auth.dto.TokensResponse;
 import com.github.aliandr13.zenmo.transaction.TransactionStatus;
@@ -282,6 +284,38 @@ class TxnControllerIT {
                 null, null, TransactionStatus.POSTED)))
                 .isInstanceOf(HttpClientErrorException.NotFound.class);
         assertThat(getAccount(ownerToken, account.id()).currentBalance()).isEqualByComparingTo("1000.00");
+    }
+
+    @Test
+    void anotherUsersCategoryIsRejectedOnCreateAndUpdate() {
+        String ownerToken = loginAndGetToken();
+        CategoryResponse foreignCategory = IntegrationTestRestClient.create().post()
+                .uri(base() + "/api/categories")
+                .contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken)
+                .body(new CategoryRequest("Groceries", null, null))
+                .retrieve()
+                .body(CategoryResponse.class);
+        String token = loginAndGetToken();
+        AccountResponse account = createAccount(token,
+                new AccountRequest("Checking", CHECKING, "USD", null, new BigDecimal("1000.00"), null, null, null));
+        TxnRequest withForeignCategory = new TxnRequest(
+                account.id(), foreignCategory.id(), LocalDate.now(), LocalDate.now(), new BigDecimal("-50.00"), "USD",
+                null, null, TransactionStatus.POSTED);
+
+        assertThatThrownBy(() -> IntegrationTestRestClient.create().post()
+                .uri(base() + "/api/transactions")
+                .contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .body(withForeignCategory)
+                .retrieve()
+                .toBodilessEntity())
+                .isInstanceOf(HttpClientErrorException.NotFound.class);
+
+        TxnResponse own = createTxn(token, account.id(), "-50.00", "USD", TransactionStatus.PENDING);
+        assertThatThrownBy(() -> updateTxn(token, own.id(), withForeignCategory))
+                .isInstanceOf(HttpClientErrorException.NotFound.class);
+        assertThat(getAccount(token, account.id()).currentBalance()).isEqualByComparingTo("1000.00");
     }
 
     @Test

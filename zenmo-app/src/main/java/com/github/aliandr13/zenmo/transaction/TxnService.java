@@ -3,6 +3,7 @@ package com.github.aliandr13.zenmo.transaction;
 import com.github.aliandr13.zenmo.account.Account;
 import com.github.aliandr13.zenmo.common.NotFoundException;
 import com.github.aliandr13.zenmo.repository.AccountRepository;
+import com.github.aliandr13.zenmo.repository.CategoryRepository;
 import com.github.aliandr13.zenmo.security.AuthFacade;
 import com.github.aliandr13.zenmo.security.CurrentUser;
 import com.github.aliandr13.zenmo.transaction.dto.TxnRequest;
@@ -28,6 +29,7 @@ public class TxnService {
 
     private final TxnRepository txnRepository;
     private final AccountRepository accountRepository;
+    private final CategoryRepository categoryRepository;
     private final AuthFacade authFacade;
 
     /**
@@ -36,9 +38,11 @@ public class TxnService {
     public TxnService(
             TxnRepository txnRepository,
             AccountRepository accountRepository,
+            CategoryRepository categoryRepository,
             AuthFacade authFacade) {
         this.txnRepository = txnRepository;
         this.accountRepository = accountRepository;
+        this.categoryRepository = categoryRepository;
         this.authFacade = authFacade;
     }
 
@@ -151,7 +155,8 @@ public class TxnService {
     }
 
     /**
-     * Checks that the account exists and belongs to the user, that the currency matches it, and that a POSTED
+     * Checks that the account (and the category, if given) exist and belong to the user, that the currency matches
+     * the account, and that a POSTED
      * transaction has a post date. Rejections are logged with the operation ({@code create}/{@code update}).
      */
     private void validate(String operation, UUID txnId, TxnRequest request, CurrentUser user) {
@@ -162,6 +167,10 @@ public class TxnService {
             throw rejected(operation, txnId, user, new IllegalArgumentException(
                     "Transaction currency " + request.currency()
                             + " does not match account currency " + account.getCurrency()));
+        }
+        if (request.categoryId() != null
+                && !categoryRepository.existsByIdAndUserId(request.categoryId(), user.userId())) {
+            throw rejected(operation, txnId, user, new NotFoundException("Category not found"));
         }
         if (request.status() == TransactionStatus.POSTED && request.postDate() == null) {
             throw rejected(operation, txnId, user,

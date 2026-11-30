@@ -4,6 +4,7 @@ import com.github.aliandr13.zenmo.account.Account;
 import com.github.aliandr13.zenmo.account.AccountType;
 import com.github.aliandr13.zenmo.common.NotFoundException;
 import com.github.aliandr13.zenmo.repository.AccountRepository;
+import com.github.aliandr13.zenmo.repository.CategoryRepository;
 import com.github.aliandr13.zenmo.security.AuthFacade;
 import com.github.aliandr13.zenmo.security.CurrentUser;
 import com.github.aliandr13.zenmo.transaction.TransactionStatus;
@@ -49,6 +50,9 @@ class TxnServiceTest {
 
     @Mock
     private AccountRepository accountRepository;
+
+    @Mock
+    private CategoryRepository categoryRepository;
 
     @Mock
     private AuthFacade authFacade;
@@ -340,6 +344,59 @@ class TxnServiceTest {
     }
 
     @Test
+    void createAcceptsOwnCategory() {
+        UUID userId = UUID.randomUUID();
+        UUID accountId = UUID.randomUUID();
+        UUID categoryId = UUID.randomUUID();
+        givenUser(userId);
+        givenAccount(accountId, userId, AccountType.CHECKING, "USD");
+        given(categoryRepository.existsByIdAndUserId(categoryId, userId)).willReturn(true);
+
+        TxnResponse response = txnService.create(withCategory(
+                request(accountId, "-5.00", "USD", TransactionStatus.POSTED), categoryId));
+
+        assertThat(response.categoryId()).isEqualTo(categoryId);
+        verify(txnRepository).save(any(Txn.class));
+    }
+
+    @Test
+    void createThrowsWhenCategoryNotFoundForUser() {
+        UUID userId = UUID.randomUUID();
+        UUID accountId = UUID.randomUUID();
+        UUID categoryId = UUID.randomUUID();
+        givenUser(userId);
+        givenAccount(accountId, userId, AccountType.CHECKING, "USD");
+        given(categoryRepository.existsByIdAndUserId(categoryId, userId)).willReturn(false);
+
+        assertThatThrownBy(() -> txnService.create(withCategory(
+                request(accountId, "-5.00", "USD", TransactionStatus.POSTED), categoryId)))
+                .isInstanceOf(NotFoundException.class)
+                .hasMessageContaining("Category not found");
+        verify(txnRepository, never()).save(any());
+        verify(accountRepository, never()).adjustBalance(any(), any(), any());
+    }
+
+    @Test
+    void updateThrowsWhenCategoryNotFoundForUser() {
+        UUID userId = UUID.randomUUID();
+        UUID accountId = UUID.randomUUID();
+        UUID categoryId = UUID.randomUUID();
+        UUID txnId = UUID.randomUUID();
+        givenUser(userId);
+        given(txnRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.of(
+                txn(txnId, userId, accountId, "-50.00", TransactionStatus.PENDING)));
+        givenAccount(accountId, userId, AccountType.CHECKING, "USD");
+        given(categoryRepository.existsByIdAndUserId(categoryId, userId)).willReturn(false);
+
+        assertThatThrownBy(() -> txnService.update(txnId, withCategory(
+                request(accountId, "-50.00", "USD", TransactionStatus.POSTED), categoryId)))
+                .isInstanceOf(NotFoundException.class)
+                .hasMessageContaining("Category not found");
+        verify(txnRepository, never()).update(any());
+        verify(accountRepository, never()).adjustBalance(any(), any(), any());
+    }
+
+    @Test
     void updatePendingToPostedAppliesBalance() {
         UUID userId = UUID.randomUUID();
         UUID accountId = UUID.randomUUID();
@@ -625,6 +682,11 @@ class TxnServiceTest {
                 "merchant",
                 status
         );
+    }
+
+    private static TxnRequest withCategory(TxnRequest r, UUID categoryId) {
+        return new TxnRequest(r.accountId(), categoryId, r.transactionDate(), r.postDate(), r.amount(), r.currency(),
+                r.description(), r.merchant(), r.status());
     }
 
     private static Txn txn(UUID id, UUID userId, UUID accountId, String amount, TransactionStatus status) {
