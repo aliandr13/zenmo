@@ -34,6 +34,13 @@ public interface TxnRepository {
     Optional<Txn> findByIdAndUserId(UUID id, UUID userId);
 
     /**
+     * Like {@link #findByIdAndUserId}, but locks the row ({@code SELECT ... FOR UPDATE}) until the surrounding
+     * transaction ends, so concurrent updates/deletes of the same transaction are serialized. Must be called inside
+     * a transaction.
+     */
+    Optional<Txn> findByIdAndUserIdForUpdate(UUID id, UUID userId);
+
+    /**
      * Returns whether a transaction exists for the given id and user.
      */
     boolean existsByIdAndUserId(UUID id, UUID userId);
@@ -44,7 +51,17 @@ public interface TxnRepository {
     void save(Txn txn);
 
     /**
-     * Deletes a transaction by id.
+     * Updates the editable fields of an existing transaction owned by {@code txn.getUserId()}.
+     * {@code id}, {@code userId} and {@code createdAt} are not changed.
+     *
+     * @return the number of rows updated (0 if the transaction no longer exists)
      */
-    void deleteById(UUID id);
+    int update(Txn txn);
+
+    /**
+     * Deletes a transaction by id.
+     *
+     * @return the number of rows deleted (0 if the transaction no longer exists)
+     */
+    int deleteById(UUID id);
 }

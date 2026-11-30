@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -73,6 +74,14 @@ public class TxnController {
     @PostMapping
     public ResponseEntity<TxnResponse> create(@Valid @RequestBody TxnRequest request) {
         return ResponseEntity.ok(txnService.create(request));
+    }
+
+    /**
+     * Updates a transaction (including PENDING → POSTED) and reconciles the account balance.
+     */
+    @PutMapping("/{id}")
+    public ResponseEntity<TxnResponse> update(@PathVariable UUID id, @Valid @RequestBody TxnRequest request) {
+        return ResponseEntity.ok(txnService.update(id, request));
     }
 
     /**

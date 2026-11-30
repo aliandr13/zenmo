@@ -4,6 +4,7 @@ import com.github.aliandr13.zenmo.account.Account;
 import com.github.aliandr13.zenmo.account.AccountType;
 import com.github.aliandr13.zenmo.common.NotFoundException;
 import com.github.aliandr13.zenmo.repository.AccountRepository;
+import com.github.aliandr13.zenmo.repository.CategoryRepository;
 import com.github.aliandr13.zenmo.security.AuthFacade;
 import com.github.aliandr13.zenmo.security.CurrentUser;
 import com.github.aliandr13.zenmo.transaction.TransactionStatus;
@@ -49,6 +50,9 @@ class TxnServiceTest {
 
     @Mock
     private AccountRepository accountRepository;
+
+    @Mock
+    private CategoryRepository categoryRepository;
 
     @Mock
     private AuthFacade authFacade;
@@ -298,13 +302,367 @@ class TxnServiceTest {
     }
 
     @Test
+    void createThrowsWhenPostedWithoutPostDate() {
+        UUID userId = UUID.randomUUID();
+        UUID accountId = UUID.randomUUID();
+        givenUser(userId);
+        givenAccount(accountId, userId, AccountType.CHECKING, "USD");
+
+        assertThatThrownBy(() -> txnService.create(
+                requestWithPostDate(accountId, "-5.00", "USD", TransactionStatus.POSTED, null)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Posted date is required");
+        verify(txnRepository, never()).save(any());
+        verify(accountRepository, never()).adjustBalance(any(), any(), any());
+    }
+
+    @Test
+    void createThrowsWhenPostDateBeforeTransactionDate() {
+        UUID userId = UUID.randomUUID();
+        UUID accountId = UUID.randomUUID();
+        givenUser(userId);
+        givenAccount(accountId, userId, AccountType.CHECKING, "USD");
+
+        assertThatThrownBy(() -> txnService.create(
+                requestWithPostDate(accountId, "-5.00", "USD", TransactionStatus.POSTED, LocalDate.of(2026, 10, 31))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Posted date cannot be before the transaction date");
+        verify(txnRepository, never()).save(any());
+        verify(accountRepository, never()).adjustBalance(any(), any(), any());
+    }
+
+    @Test
+    void createAcceptsPostDateOnTransactionDate() {
+        UUID userId = UUID.randomUUID();
+        UUID accountId = UUID.randomUUID();
+        givenUser(userId);
+        givenAccount(accountId, userId, AccountType.CHECKING, "USD");
+
+        TxnResponse response = txnService.create(
+                requestWithPostDate(accountId, "-5.00", "USD", TransactionStatus.POSTED, LocalDate.of(2026, 11, 1)));
+
+        assertThat(response.postDate()).isEqualTo(LocalDate.of(2026, 11, 1));
+    }
+
+    @Test
+    void createPendingIgnoresPostDateBeforeTransactionDate() {
+        UUID userId = UUID.randomUUID();
+        UUID accountId = UUID.randomUUID();
+        givenUser(userId);
+        givenAccount(accountId, userId, AccountType.CHECKING, "USD");
+
+        TxnResponse response = txnService.create(
+                requestWithPostDate(accountId, "-5.00", "USD", TransactionStatus.PENDING, LocalDate.of(2026, 10, 31)));
+
+        assertThat(response.postDate()).isNull();
+    }
+
+    @Test
+    void updateThrowsWhenPostDateBeforeTransactionDate() {
+        UUID userId = UUID.randomUUID();
+        UUID accountId = UUID.randomUUID();
+        UUID txnId = UUID.randomUUID();
+        givenUser(userId);
+        given(txnRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.of(
+                txn(txnId, userId, accountId, "-50.00", TransactionStatus.PENDING)));
+        givenAccount(accountId, userId, AccountType.CHECKING, "USD");
+
+        assertThatThrownBy(() -> txnService.update(txnId,
+                requestWithPostDate(accountId, "-50.00", "USD", TransactionStatus.POSTED, LocalDate.of(2026, 10, 31))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Posted date cannot be before the transaction date");
+        verify(txnRepository, never()).update(any());
+        verify(accountRepository, never()).adjustBalance(any(), any(), any());
+    }
+
+    @Test
+    void createPendingDropsPostDate() {
+        UUID userId = UUID.randomUUID();
+        UUID accountId = UUID.randomUUID();
+        givenUser(userId);
+        givenAccount(accountId, userId, AccountType.CHECKING, "USD");
+
+        TxnResponse response = txnService.create(
+                requestWithPostDate(accountId, "-5.00", "USD", TransactionStatus.PENDING, LocalDate.of(2026, 11, 2)));
+
+        assertThat(response.postDate()).isNull();
+    }
+
+    @Test
+    void createPostedKeepsPostDate() {
+        UUID userId = UUID.randomUUID();
+        UUID accountId = UUID.randomUUID();
+        LocalDate postDate = LocalDate.of(2026, 11, 2);
+        givenUser(userId);
+        givenAccount(accountId, userId, AccountType.CHECKING, "USD");
+
+        TxnResponse response = txnService.create(
+                requestWithPostDate(accountId, "-5.00", "USD", TransactionStatus.POSTED, postDate));
+
+        assertThat(response.postDate()).isEqualTo(postDate);
+    }
+
+    @Test
+    void createAcceptsOwnCategory() {
+        UUID userId = UUID.randomUUID();
+        UUID accountId = UUID.randomUUID();
+        UUID categoryId = UUID.randomUUID();
+        givenUser(userId);
+        givenAccount(accountId, userId, AccountType.CHECKING, "USD");
+        given(categoryRepository.existsByIdAndUserId(categoryId, userId)).willReturn(true);
+
+        TxnResponse response = txnService.create(withCategory(
+                request(accountId, "-5.00", "USD", TransactionStatus.POSTED), categoryId));
+
+        assertThat(response.categoryId()).isEqualTo(categoryId);
+        verify(txnRepository).save(any(Txn.class));
+    }
+
+    @Test
+    void createThrowsWhenCategoryNotFoundForUser() {
+        UUID userId = UUID.randomUUID();
+        UUID accountId = UUID.randomUUID();
+        UUID categoryId = UUID.randomUUID();
+        givenUser(userId);
+        givenAccount(accountId, userId, AccountType.CHECKING, "USD");
+        given(categoryRepository.existsByIdAndUserId(categoryId, userId)).willReturn(false);
+
+        assertThatThrownBy(() -> txnService.create(withCategory(
+                request(accountId, "-5.00", "USD", TransactionStatus.POSTED), categoryId)))
+                .isInstanceOf(NotFoundException.class)
+                .hasMessageContaining("Category not found");
+        verify(txnRepository, never()).save(any());
+        verify(accountRepository, never()).adjustBalance(any(), any(), any());
+    }
+
+    @Test
+    void updateThrowsWhenCategoryNotFoundForUser() {
+        UUID userId = UUID.randomUUID();
+        UUID accountId = UUID.randomUUID();
+        UUID categoryId = UUID.randomUUID();
+        UUID txnId = UUID.randomUUID();
+        givenUser(userId);
+        given(txnRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.of(
+                txn(txnId, userId, accountId, "-50.00", TransactionStatus.PENDING)));
+        givenAccount(accountId, userId, AccountType.CHECKING, "USD");
+        given(categoryRepository.existsByIdAndUserId(categoryId, userId)).willReturn(false);
+
+        assertThatThrownBy(() -> txnService.update(txnId, withCategory(
+                request(accountId, "-50.00", "USD", TransactionStatus.POSTED), categoryId)))
+                .isInstanceOf(NotFoundException.class)
+                .hasMessageContaining("Category not found");
+        verify(txnRepository, never()).update(any());
+        verify(accountRepository, never()).adjustBalance(any(), any(), any());
+    }
+
+    @Test
+    void updatePendingToPostedAppliesBalance() {
+        UUID userId = UUID.randomUUID();
+        UUID accountId = UUID.randomUUID();
+        UUID txnId = UUID.randomUUID();
+        LocalDate postDate = LocalDate.of(2026, 11, 2);
+        Txn existing = txn(txnId, userId, accountId, "-50.00", TransactionStatus.PENDING);
+        givenUser(userId);
+        given(txnRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.of(existing));
+        givenAccount(accountId, userId, AccountType.CHECKING, "USD");
+        given(txnRepository.update(any(Txn.class))).willReturn(1);
+
+        TxnResponse response = txnService.update(txnId,
+                requestWithPostDate(accountId, "-50.00", "USD", TransactionStatus.POSTED, postDate));
+
+        assertThat(response.id()).isEqualTo(txnId);
+        assertThat(response.status()).isEqualTo(TransactionStatus.POSTED);
+        assertThat(response.postDate()).isEqualTo(postDate);
+        assertThat(response.createdAt()).isEqualTo(existing.getCreatedAt());
+        InOrder inOrder = inOrder(txnRepository, accountRepository);
+        inOrder.verify(txnRepository).update(any(Txn.class));
+        inOrder.verify(accountRepository).adjustBalance(accountId, userId, new BigDecimal("-50.00"));
+        verify(accountRepository).adjustBalance(any(), any(), any());
+    }
+
+    @Test
+    void updatePostedToPendingReversesBalanceAndClearsPostDate() {
+        UUID userId = UUID.randomUUID();
+        UUID accountId = UUID.randomUUID();
+        UUID txnId = UUID.randomUUID();
+        givenUser(userId);
+        given(txnRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.of(
+                txn(txnId, userId, accountId, "-50.00", TransactionStatus.POSTED)));
+        givenAccount(accountId, userId, AccountType.CHECKING, "USD");
+        given(txnRepository.update(any(Txn.class))).willReturn(1);
+
+        TxnResponse response = txnService.update(txnId,
+                requestWithPostDate(accountId, "-50.00", "USD", TransactionStatus.PENDING, LocalDate.of(2026, 11, 2)));
+
+        assertThat(response.postDate()).isNull();
+        verify(accountRepository).adjustBalance(accountId, userId, new BigDecimal("50.00"));
+        verify(accountRepository).adjustBalance(any(), any(), any());
+    }
+
+    @Test
+    void updatePostedAmountChangeAdjustsByDifference() {
+        UUID userId = UUID.randomUUID();
+        UUID accountId = UUID.randomUUID();
+        UUID txnId = UUID.randomUUID();
+        givenUser(userId);
+        given(txnRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.of(
+                txn(txnId, userId, accountId, "-50.00", TransactionStatus.POSTED)));
+        givenAccount(accountId, userId, AccountType.CHECKING, "USD");
+        given(txnRepository.update(any(Txn.class))).willReturn(1);
+
+        txnService.update(txnId, request(accountId, "-80.00", "USD", TransactionStatus.POSTED));
+
+        InOrder inOrder = inOrder(accountRepository);
+        inOrder.verify(accountRepository).adjustBalance(accountId, userId, new BigDecimal("50.00"));
+        inOrder.verify(accountRepository).adjustBalance(accountId, userId, new BigDecimal("-80.00"));
+    }
+
+    @Test
+    void updatePostedToAnotherAccountMovesBalance() {
+        UUID userId = UUID.randomUUID();
+        UUID oldAccountId = UUID.randomUUID();
+        UUID newAccountId = UUID.randomUUID();
+        UUID txnId = UUID.randomUUID();
+        givenUser(userId);
+        given(txnRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.of(
+                txn(txnId, userId, oldAccountId, "-50.00", TransactionStatus.POSTED)));
+        givenAccount(newAccountId, userId, AccountType.CHECKING, "USD");
+        given(txnRepository.update(any(Txn.class))).willReturn(1);
+
+        txnService.update(txnId, request(newAccountId, "-50.00", "USD", TransactionStatus.POSTED));
+
+        verify(accountRepository).adjustBalance(oldAccountId, userId, new BigDecimal("50.00"));
+        verify(accountRepository).adjustBalance(newAccountId, userId, new BigDecimal("-50.00"));
+    }
+
+    @Test
+    void updatePendingToPendingDoesNotChangeBalance() {
+        UUID userId = UUID.randomUUID();
+        UUID accountId = UUID.randomUUID();
+        UUID txnId = UUID.randomUUID();
+        givenUser(userId);
+        given(txnRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.of(
+                txn(txnId, userId, accountId, "-50.00", TransactionStatus.PENDING)));
+        givenAccount(accountId, userId, AccountType.CHECKING, "USD");
+        given(txnRepository.update(any(Txn.class))).willReturn(1);
+
+        txnService.update(txnId, request(accountId, "-70.00", "USD", TransactionStatus.PENDING));
+
+        verify(txnRepository).update(any(Txn.class));
+        verify(accountRepository, never()).adjustBalance(any(), any(), any());
+    }
+
+    @Test
+    void updateThrowsWhenTxnNotFoundForUser() {
+        UUID userId = UUID.randomUUID();
+        UUID txnId = UUID.randomUUID();
+        givenUser(userId);
+        given(txnRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.empty());
+
+        assertThatThrownBy(() -> txnService.update(txnId,
+                request(UUID.randomUUID(), "-5.00", "USD", TransactionStatus.POSTED)))
+                .isInstanceOf(NotFoundException.class)
+                .hasMessageContaining("Transaction not found");
+        verify(txnRepository, never()).update(any());
+        verify(accountRepository, never()).adjustBalance(any(), any(), any());
+    }
+
+    @Test
+    void updateThrowsWhenAccountNotFoundForUser() {
+        UUID userId = UUID.randomUUID();
+        UUID accountId = UUID.randomUUID();
+        UUID txnId = UUID.randomUUID();
+        givenUser(userId);
+        given(txnRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.of(
+                txn(txnId, userId, UUID.randomUUID(), "-50.00", TransactionStatus.POSTED)));
+        given(accountRepository.findByIdAndUserId(accountId, userId)).willReturn(Optional.empty());
+
+        assertThatThrownBy(() -> txnService.update(txnId,
+                request(accountId, "-5.00", "USD", TransactionStatus.POSTED)))
+                .isInstanceOf(NotFoundException.class)
+                .hasMessageContaining("Account not found");
+        verify(txnRepository, never()).update(any());
+        verify(accountRepository, never()).adjustBalance(any(), any(), any());
+    }
+
+    @Test
+    void updateThrowsWhenCurrencyDoesNotMatchAccount() {
+        UUID userId = UUID.randomUUID();
+        UUID accountId = UUID.randomUUID();
+        UUID txnId = UUID.randomUUID();
+        givenUser(userId);
+        given(txnRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.of(
+                txn(txnId, userId, accountId, "-50.00", TransactionStatus.PENDING)));
+        givenAccount(accountId, userId, AccountType.CHECKING, "USD");
+
+        assertThatThrownBy(() -> txnService.update(txnId,
+                request(accountId, "-5.00", "EUR", TransactionStatus.POSTED)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("EUR");
+        verify(txnRepository, never()).update(any());
+        verify(accountRepository, never()).adjustBalance(any(), any(), any());
+    }
+
+    @Test
+    void updateThrowsWhenPostedWithoutPostDate() {
+        UUID userId = UUID.randomUUID();
+        UUID accountId = UUID.randomUUID();
+        UUID txnId = UUID.randomUUID();
+        givenUser(userId);
+        given(txnRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.of(
+                txn(txnId, userId, accountId, "-50.00", TransactionStatus.PENDING)));
+        givenAccount(accountId, userId, AccountType.CHECKING, "USD");
+
+        assertThatThrownBy(() -> txnService.update(txnId,
+                requestWithPostDate(accountId, "-50.00", "USD", TransactionStatus.POSTED, null)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Posted date is required");
+        verify(txnRepository, never()).update(any());
+        verify(accountRepository, never()).adjustBalance(any(), any(), any());
+    }
+
+    @Test
+    void updateThrowsWhenRowDisappearsBeforeUpdate() {
+        UUID userId = UUID.randomUUID();
+        UUID accountId = UUID.randomUUID();
+        UUID txnId = UUID.randomUUID();
+        givenUser(userId);
+        given(txnRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.of(
+                txn(txnId, userId, accountId, "-50.00", TransactionStatus.POSTED)));
+        givenAccount(accountId, userId, AccountType.CHECKING, "USD");
+        given(txnRepository.update(any(Txn.class))).willReturn(0);
+
+        assertThatThrownBy(() -> txnService.update(txnId,
+                request(accountId, "-50.00", "USD", TransactionStatus.POSTED)))
+                .isInstanceOf(NotFoundException.class)
+                .hasMessageContaining("Transaction not found");
+        verify(accountRepository, never()).adjustBalance(any(), any(), any());
+    }
+
+    @Test
+    void deleteThrowsWhenRowDisappearsBeforeDelete() {
+        UUID userId = UUID.randomUUID();
+        UUID txnId = UUID.randomUUID();
+        givenUser(userId);
+        given(txnRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.of(
+                txn(txnId, userId, UUID.randomUUID(), "-50.00", TransactionStatus.POSTED)));
+        given(txnRepository.deleteById(txnId)).willReturn(0);
+
+        assertThatThrownBy(() -> txnService.delete(txnId))
+                .isInstanceOf(NotFoundException.class)
+                .hasMessageContaining("Transaction not found");
+        verify(accountRepository, never()).adjustBalance(any(), any(), any());
+    }
+
+    @Test
     void deletePostedReversesBalance() {
         UUID userId = UUID.randomUUID();
         UUID accountId = UUID.randomUUID();
         UUID txnId = UUID.randomUUID();
         givenUser(userId);
-        given(txnRepository.findByIdAndUserId(txnId, userId)).willReturn(Optional.of(
+        given(txnRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.of(
                 txn(txnId, userId, accountId, "-50.00", TransactionStatus.POSTED)));
+        given(txnRepository.deleteById(txnId)).willReturn(1);
 
         txnService.delete(txnId);
 
@@ -317,8 +675,9 @@ class TxnServiceTest {
         UUID userId = UUID.randomUUID();
         UUID txnId = UUID.randomUUID();
         givenUser(userId);
-        given(txnRepository.findByIdAndUserId(txnId, userId)).willReturn(Optional.of(
+        given(txnRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.of(
                 txn(txnId, userId, UUID.randomUUID(), "-50.00", TransactionStatus.PENDING)));
+        given(txnRepository.deleteById(txnId)).willReturn(1);
 
         txnService.delete(txnId);
 
@@ -331,7 +690,7 @@ class TxnServiceTest {
         UUID userId = UUID.randomUUID();
         UUID txnId = UUID.randomUUID();
         givenUser(userId);
-        given(txnRepository.findByIdAndUserId(txnId, userId)).willReturn(Optional.empty());
+        given(txnRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.empty());
 
         assertThatThrownBy(() -> txnService.delete(txnId))
                 .isInstanceOf(NotFoundException.class)
@@ -362,6 +721,13 @@ class TxnServiceTest {
         return request(accountId, amount, currency, status, "desc");
     }
 
+    private static TxnRequest requestWithPostDate(
+            UUID accountId, String amount, String currency, TransactionStatus status, LocalDate postDate) {
+        return new TxnRequest(
+                accountId, null, LocalDate.of(2026, 11, 1), postDate, new BigDecimal(amount), currency, "desc",
+                "merchant", status);
+    }
+
     private static TxnRequest request(
             UUID accountId, String amount, String currency, TransactionStatus status, String description) {
         return new TxnRequest(
@@ -375,6 +741,11 @@ class TxnServiceTest {
                 "merchant",
                 status
         );
+    }
+
+    private static TxnRequest withCategory(TxnRequest r, UUID categoryId) {
+        return new TxnRequest(r.accountId(), categoryId, r.transactionDate(), r.postDate(), r.amount(), r.currency(),
+                r.description(), r.merchant(), r.status());
     }
 
     private static Txn txn(UUID id, UUID userId, UUID accountId, String amount, TransactionStatus status) {
