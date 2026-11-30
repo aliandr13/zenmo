@@ -317,6 +317,65 @@ class TxnServiceTest {
     }
 
     @Test
+    void createThrowsWhenPostDateBeforeTransactionDate() {
+        UUID userId = UUID.randomUUID();
+        UUID accountId = UUID.randomUUID();
+        givenUser(userId);
+        givenAccount(accountId, userId, AccountType.CHECKING, "USD");
+
+        assertThatThrownBy(() -> txnService.create(
+                requestWithPostDate(accountId, "-5.00", "USD", TransactionStatus.POSTED, LocalDate.of(2026, 10, 31))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Posted date cannot be before the transaction date");
+        verify(txnRepository, never()).save(any());
+        verify(accountRepository, never()).adjustBalance(any(), any(), any());
+    }
+
+    @Test
+    void createAcceptsPostDateOnTransactionDate() {
+        UUID userId = UUID.randomUUID();
+        UUID accountId = UUID.randomUUID();
+        givenUser(userId);
+        givenAccount(accountId, userId, AccountType.CHECKING, "USD");
+
+        TxnResponse response = txnService.create(
+                requestWithPostDate(accountId, "-5.00", "USD", TransactionStatus.POSTED, LocalDate.of(2026, 11, 1)));
+
+        assertThat(response.postDate()).isEqualTo(LocalDate.of(2026, 11, 1));
+    }
+
+    @Test
+    void createPendingIgnoresPostDateBeforeTransactionDate() {
+        UUID userId = UUID.randomUUID();
+        UUID accountId = UUID.randomUUID();
+        givenUser(userId);
+        givenAccount(accountId, userId, AccountType.CHECKING, "USD");
+
+        TxnResponse response = txnService.create(
+                requestWithPostDate(accountId, "-5.00", "USD", TransactionStatus.PENDING, LocalDate.of(2026, 10, 31)));
+
+        assertThat(response.postDate()).isNull();
+    }
+
+    @Test
+    void updateThrowsWhenPostDateBeforeTransactionDate() {
+        UUID userId = UUID.randomUUID();
+        UUID accountId = UUID.randomUUID();
+        UUID txnId = UUID.randomUUID();
+        givenUser(userId);
+        given(txnRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.of(
+                txn(txnId, userId, accountId, "-50.00", TransactionStatus.PENDING)));
+        givenAccount(accountId, userId, AccountType.CHECKING, "USD");
+
+        assertThatThrownBy(() -> txnService.update(txnId,
+                requestWithPostDate(accountId, "-50.00", "USD", TransactionStatus.POSTED, LocalDate.of(2026, 10, 31))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Posted date cannot be before the transaction date");
+        verify(txnRepository, never()).update(any());
+        verify(accountRepository, never()).adjustBalance(any(), any(), any());
+    }
+
+    @Test
     void createPendingDropsPostDate() {
         UUID userId = UUID.randomUUID();
         UUID accountId = UUID.randomUUID();
@@ -665,8 +724,8 @@ class TxnServiceTest {
     private static TxnRequest requestWithPostDate(
             UUID accountId, String amount, String currency, TransactionStatus status, LocalDate postDate) {
         return new TxnRequest(
-                accountId, null, LocalDate.now(), postDate, new BigDecimal(amount), currency, "desc", "merchant",
-                status);
+                accountId, null, LocalDate.of(2026, 11, 1), postDate, new BigDecimal(amount), currency, "desc",
+                "merchant", status);
     }
 
     private static TxnRequest request(

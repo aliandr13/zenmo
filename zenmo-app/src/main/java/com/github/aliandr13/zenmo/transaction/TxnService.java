@@ -156,8 +156,8 @@ public class TxnService {
 
     /**
      * Checks that the account (and the category, if given) exist and belong to the user, that the currency matches
-     * the account, and that a POSTED
-     * transaction has a post date. Rejections are logged with the operation ({@code create}/{@code update}).
+     * the account, and that a POSTED transaction has a post date that is not before its transaction date.
+     * Rejections are logged with the operation ({@code create}/{@code update}).
      */
     private void validate(String operation, UUID txnId, TxnRequest request, CurrentUser user) {
         Account account = accountRepository
@@ -175,6 +175,11 @@ public class TxnService {
         if (request.status() == TransactionStatus.POSTED && request.postDate() == null) {
             throw rejected(operation, txnId, user,
                     new IllegalArgumentException("Posted date is required when status is POSTED"));
+        }
+        // Only checked for POSTED: a PENDING request's postDate is discarded (see toTxn), so it can't be wrong.
+        if (request.status() == TransactionStatus.POSTED && request.postDate().isBefore(request.transactionDate())) {
+            throw rejected(operation, txnId, user,
+                    new IllegalArgumentException("Posted date cannot be before the transaction date"));
         }
     }
 

@@ -268,6 +268,11 @@ class TxnControllerIT {
         TxnResponse pending = createTxn(token, account.id(), "-50.00", "USD", TransactionStatus.PENDING);
         assertThatThrownBy(() -> updateTxn(token, pending.id(), noPostDate))
                 .isInstanceOf(HttpClientErrorException.BadRequest.class);
+        TxnRequest postDateBeforeTxnDate = new TxnRequest(
+                account.id(), null, LocalDate.now(), LocalDate.now().minusDays(1), new BigDecimal("-50.00"), "USD",
+                null, null, TransactionStatus.POSTED);
+        assertThatThrownBy(() -> updateTxn(token, pending.id(), postDateBeforeTxnDate))
+                .isInstanceOf(HttpClientErrorException.BadRequest.class);
         assertThat(getAccount(token, account.id()).currentBalance()).isEqualByComparingTo("1000.00");
     }
 
