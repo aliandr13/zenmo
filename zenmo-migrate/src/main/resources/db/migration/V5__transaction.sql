@@ -1,6 +1,6 @@
 CREATE TABLE transactions
 (
-    id               UUID PRIMARY KEY        DEFAULT gen_random_uuid(),
+    id               UUID PRIMARY KEY        DEFAULT uuidv7(),
     user_id          UUID           NOT NULL REFERENCES app_user (id) ON DELETE CASCADE,
     account_id       UUID           NOT NULL REFERENCES account (id) ON DELETE CASCADE,
     category_id      UUID           REFERENCES category (id) ON DELETE SET NULL,

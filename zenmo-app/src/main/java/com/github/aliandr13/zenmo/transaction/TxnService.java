@@ -9,6 +9,7 @@ import com.github.aliandr13.zenmo.security.CurrentUser;
 import com.github.aliandr13.zenmo.transaction.dto.TxnRequest;
 import com.github.aliandr13.zenmo.transaction.dto.TxnResponse;
 import com.github.aliandr13.zenmo.utils.StringUtils;
+import com.github.aliandr13.zenmo.utils.UuidUtils;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -98,7 +99,7 @@ public class TxnService {
     public TxnResponse create(TxnRequest request) {
         CurrentUser user = authFacade.currentUser();
         validate("create", null, request, user);
-        Txn txn = toTxn(UUID.randomUUID(), user.userId(), request, Instant.now());
+        Txn txn = toTxn(UuidUtils.uuidV7(), user.userId(), request, Instant.now());
         txnRepository.save(txn);
         applyBalance(txn, txn.getAmount());
         log.info("Transaction created: id={}, user={}, account={}, status={}, postDate={}, balanceAdjusted={}",
