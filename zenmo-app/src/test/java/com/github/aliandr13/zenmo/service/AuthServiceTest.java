@@ -12,7 +12,11 @@ import com.github.aliandr13.zenmo.security.JwtProperties;
 import com.github.aliandr13.zenmo.security.JwtService;
 import com.github.aliandr13.zenmo.user.AppUser;
 import com.github.aliandr13.zenmo.user.AppUserRepository;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Instant;
+import java.util.Base64;
+import java.util.HexFormat;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -59,14 +63,16 @@ class AuthServiceTest {
     private AuthService authService;
 
     @Test
-    void registerCreatesUserAndIssuesTokensWhenEmailNotTaken() {
+    void registerCreatesUserAndIssuesTokensWhenEmailNotTaken() throws Exception {
         // GIVEN
         RegisterRequest request = new RegisterRequest("User@Example.com", "password123");
         given(users.existsByEmail("user@example.com")).willReturn(false);
         given(passwordEncoder.encode("password123")).willReturn("encoded");
         given(jwtService.generateAccessToken(any(UUID.class), any(String.class))).willReturn("access-token");
+        given(jwtProperties.refreshTtlSeconds()).willReturn(3600L);
 
         // WHEN
+        Instant before = Instant.now();
         TokensResponse tokens = authService.register(request);
 
         // THEN
@@ -78,6 +84,24 @@ class AuthServiceTest {
         AppUser created = captor.getValue();
         assertThat(created.getEmail()).isEqualTo("user@example.com");
         assertThat(created.getPasswordHash()).isEqualTo("encoded");
+
+        // refresh token: 64 random bytes, base64url; only its SHA-256 hash is stored
+        byte[] zeroBytes = new byte[64];
+        assertThat(tokens.refreshToken())
+                .hasSize(86)
+                .isNotEqualTo(Base64.getUrlEncoder().withoutPadding().encodeToString(zeroBytes));
+        ArgumentCaptor<RefreshToken> tokenCaptor = ArgumentCaptor.forClass(RefreshToken.class);
+        verify(refreshTokens).save(tokenCaptor.capture());
+        RefreshToken saved = tokenCaptor.getValue();
+        assertThat(saved.getUserId()).isEqualTo(created.getId());
+        assertThat(saved.getTokenHash()).isEqualTo(sha256Hex(tokens.refreshToken()));
+        assertThat(saved.getRevokedAt()).isNull();
+        assertThat(saved.getExpiresAt()).isBetween(before.plusSeconds(3600), Instant.now().plusSeconds(3600));
+    }
+
+    private static String sha256Hex(String value) throws Exception {
+        byte[] hash = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
+        return HexFormat.of().formatHex(hash);
     }
 
     @Test

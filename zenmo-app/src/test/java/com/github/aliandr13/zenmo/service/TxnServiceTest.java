@@ -88,6 +88,53 @@ class TxnServiceTest {
     }
 
     @Test
+    void listReturnsAllUserTxnsWhenNoFilters() {
+        UUID userId = UUID.randomUUID();
+        Pageable pageable = PageRequest.of(0, 10);
+        givenUser(userId);
+        given(txnRepository.findByUserIdOrderByTransactionDateDescCreatedAtDesc(userId, pageable))
+                .willReturn(new PageImpl<>(List.of()));
+
+        Page<TxnResponse> page = txnService.list(Optional.empty(), Optional.empty(), Optional.empty(), pageable);
+
+        assertThat(page.getTotalElements()).isZero();
+        verify(accountRepository, never()).existsByIdAndUserId(any(), any());
+    }
+
+    @Test
+    void listFiltersByDateRangeWhenBothDatesPresent() {
+        UUID userId = UUID.randomUUID();
+        Pageable pageable = PageRequest.of(0, 10);
+        LocalDate from = LocalDate.of(2026, 11, 1);
+        LocalDate to = LocalDate.of(2026, 11, 30);
+        givenUser(userId);
+        given(txnRepository.findByUserIdAndTransactionDateBetweenOrderByTransactionDateDescCreatedAtDesc(
+                userId, from, to, pageable))
+                .willReturn(new PageImpl<>(List.of()));
+
+        txnService.list(Optional.empty(), Optional.of(from), Optional.of(to), pageable);
+
+        verify(txnRepository).findByUserIdAndTransactionDateBetweenOrderByTransactionDateDescCreatedAtDesc(
+                userId, from, to, pageable);
+        verify(txnRepository, never()).findByUserIdOrderByTransactionDateDescCreatedAtDesc(any(), any());
+    }
+
+    @Test
+    void listIgnoresDateFilterWhenOnlyOneDatePresent() {
+        UUID userId = UUID.randomUUID();
+        Pageable pageable = PageRequest.of(0, 10);
+        givenUser(userId);
+        given(txnRepository.findByUserIdOrderByTransactionDateDescCreatedAtDesc(userId, pageable))
+                .willReturn(new PageImpl<>(List.of()));
+
+        txnService.list(Optional.empty(), Optional.of(LocalDate.of(2026, 11, 1)), Optional.empty(), pageable);
+        txnService.list(Optional.empty(), Optional.empty(), Optional.of(LocalDate.of(2026, 11, 30)), pageable);
+
+        verify(txnRepository, never())
+                .findByUserIdAndTransactionDateBetweenOrderByTransactionDateDescCreatedAtDesc(any(), any(), any(), any());
+    }
+
+    @Test
     void listThrowsWhenAccountDoesNotBelongToUser() {
         UUID userId = UUID.randomUUID();
         UUID accountId = UUID.randomUUID();

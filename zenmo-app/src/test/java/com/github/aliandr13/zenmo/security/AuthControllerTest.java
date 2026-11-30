@@ -107,8 +107,9 @@ class AuthControllerTest {
 
         authController.refresh(null, "from-cookie");
         authController.refresh(new RefreshRequest(" "), "from-cookie");
+        authController.refresh(new RefreshRequest(null), "from-cookie");
 
-        verify(authService, times(2)).refresh("from-cookie");
+        verify(authService, times(3)).refresh("from-cookie");
     }
 
     @Test

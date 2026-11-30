@@ -22,7 +22,8 @@ FROM maven:3.9-eclipse-temurin-25 AS build
 
 WORKDIR /build
 
-COPY pom.xml ./
+COPY pom.xml checkstyle.xml ./
+COPY .mvn .mvn
 COPY zenmo-migrate/pom.xml zenmo-migrate/
 
 RUN mvn -f zenmo-migrate/pom.xml -B dependency:go-offline -DskipTests
