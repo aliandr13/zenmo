@@ -1,8 +1,8 @@
 package com.github.aliandr13.zenmo.controller;
 
-import com.github.aliandr13.zenmo.transaction.TxnService;
-import com.github.aliandr13.zenmo.transaction.dto.TxnRequest;
-import com.github.aliandr13.zenmo.transaction.dto.TxnResponse;
+import com.github.aliandr13.zenmo.transaction.TransactionService;
+import com.github.aliandr13.zenmo.transaction.dto.TransactionRequest;
+import com.github.aliandr13.zenmo.transaction.dto.TransactionResponse;
 import jakarta.validation.Valid;
 import java.time.LocalDate;
 import java.util.Optional;
@@ -27,22 +27,22 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequestMapping("/api/transactions")
-public class TxnController {
+public class TransactionController {
 
-    private final TxnService txnService;
+    private final TransactionService transactionService;
 
     /**
      * Constructor.
      */
-    public TxnController(TxnService txnService) {
-        this.txnService = txnService;
+    public TransactionController(TransactionService transactionService) {
+        this.transactionService = transactionService;
     }
 
     /**
      * Returns a page of transactions, optionally filtered.
      */
     @GetMapping
-    public ResponseEntity<Page<TxnResponse>> list(
+    public ResponseEntity<Page<TransactionResponse>> list(
             @RequestParam(required = false) String accountId,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
             LocalDate fromDate,
@@ -52,7 +52,7 @@ public class TxnController {
             @RequestParam(defaultValue = "20") int size
     ) {
         Pageable pageable = PageRequest.of(page, size);
-        return ResponseEntity.ok(txnService.list(
+        return ResponseEntity.ok(transactionService.list(
                 Optional.ofNullable(accountId).map(UUID::fromString),
                 Optional.ofNullable(fromDate),
                 Optional.ofNullable(toDate),
@@ -64,24 +64,25 @@ public class TxnController {
      * Returns a single transaction by id.
      */
     @GetMapping("/{id}")
-    public ResponseEntity<TxnResponse> get(@PathVariable UUID id) {
-        return ResponseEntity.ok(txnService.get(id));
+    public ResponseEntity<TransactionResponse> get(@PathVariable UUID id) {
+        return ResponseEntity.ok(transactionService.get(id));
     }
 
     /**
      * Creates a new transaction.
      */
     @PostMapping
-    public ResponseEntity<TxnResponse> create(@Valid @RequestBody TxnRequest request) {
-        return ResponseEntity.ok(txnService.create(request));
+    public ResponseEntity<TransactionResponse> create(@Valid @RequestBody TransactionRequest request) {
+        return ResponseEntity.ok(transactionService.create(request));
     }
 
     /**
      * Updates a transaction (including PENDING → POSTED) and reconciles the account balance.
      */
     @PutMapping("/{id}")
-    public ResponseEntity<TxnResponse> update(@PathVariable UUID id, @Valid @RequestBody TxnRequest request) {
-        return ResponseEntity.ok(txnService.update(id, request));
+    public ResponseEntity<TransactionResponse> update(@PathVariable UUID id,
+            @Valid @RequestBody TransactionRequest request) {
+        return ResponseEntity.ok(transactionService.update(id, request));
     }
 
     /**
@@ -89,7 +90,7 @@ public class TxnController {
      */
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> delete(@PathVariable UUID id) {
-        txnService.delete(id);
+        transactionService.delete(id);
         return ResponseEntity.noContent().build();
     }
 }

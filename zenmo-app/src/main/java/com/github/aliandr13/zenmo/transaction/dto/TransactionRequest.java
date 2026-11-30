@@ -11,7 +11,7 @@ import java.util.UUID;
 /**
  * Request DTO for creating or updating a transaction.
  */
-public record TxnRequest(
+public record TransactionRequest(
         @NotNull UUID accountId,
         UUID categoryId,
         @NotNull LocalDate transactionDate,

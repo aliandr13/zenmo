@@ -15,11 +15,11 @@ import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
 
 /**
- * JDBC implementation of TxnRepository.
+ * JDBC implementation of TransactionRepository.
  */
 @Repository
 @RequiredArgsConstructor
-public class TxnJdbcRepository implements TxnRepository {
+public class TransactionJdbcRepository implements TransactionRepository {
 
     private static final String DELETE_BY_ID = "DELETE FROM transactions WHERE id = ?";
     private static final String COUNT_BY_ID_AND_USER = "SELECT COUNT(*) FROM transactions WHERE id = ? AND user_id = ?";
@@ -43,31 +43,31 @@ public class TxnJdbcRepository implements TxnRepository {
     private final JdbcTemplate jdbcTemplate;
 
     @Override
-    public Page<Txn> findByUserIdOrderByTransactionDateDescCreatedAtDesc(UUID userId, Pageable pageable) {
+    public Page<Transaction> findByUserIdOrderByTransactionDateDescCreatedAtDesc(UUID userId, Pageable pageable) {
         return paged(GET_BY_USER, COUNT_BY_USER, pageable, userId);
     }
 
     @Override
-    public Page<Txn> findByUserIdAndAccountIdOrderByTransactionDateDescCreatedAtDesc(
+    public Page<Transaction> findByUserIdAndAccountIdOrderByTransactionDateDescCreatedAtDesc(
             UUID userId, UUID accountId, Pageable pageable) {
         return paged(GET_BY_USER_AND_ACCOUNT, COUNT_BY_USER_AND_ACCOUNT, pageable, userId, accountId);
     }
 
     @Override
-    public Page<Txn> findByUserIdAndTransactionDateBetweenOrderByTransactionDateDescCreatedAtDesc(
+    public Page<Transaction> findByUserIdAndTransactionDateBetweenOrderByTransactionDateDescCreatedAtDesc(
             UUID userId, LocalDate from, LocalDate to, Pageable pageable) {
         return paged(GET_BY_USER_AND_DATE, COUNT_BY_USER_AND_DATE, pageable, userId, from, to);
     }
 
     @Override
-    public Optional<Txn> findByIdAndUserId(UUID id, UUID userId) {
-        List<Txn> list = jdbcTemplate.query(GET_BY_ID_AND_USER, ROW_MAPPER, id, userId);
+    public Optional<Transaction> findByIdAndUserId(UUID id, UUID userId) {
+        List<Transaction> list = jdbcTemplate.query(GET_BY_ID_AND_USER, ROW_MAPPER, id, userId);
         return list.isEmpty() ? Optional.empty() : Optional.of(list.getFirst());
     }
 
     @Override
-    public Optional<Txn> findByIdAndUserIdForUpdate(UUID id, UUID userId) {
-        List<Txn> list = jdbcTemplate.query(GET_BY_ID_AND_USER_FOR_UPDATE, ROW_MAPPER, id, userId);
+    public Optional<Transaction> findByIdAndUserIdForUpdate(UUID id, UUID userId) {
+        List<Transaction> list = jdbcTemplate.query(GET_BY_ID_AND_USER_FOR_UPDATE, ROW_MAPPER, id, userId);
         return list.isEmpty() ? Optional.empty() : Optional.of(list.getFirst());
     }
 
@@ -78,7 +78,7 @@ public class TxnJdbcRepository implements TxnRepository {
     }
 
     @Override
-    public void save(Txn txn) {
+    public void save(Transaction txn) {
         jdbcTemplate.update(INSERT,
                 txn.getId(),
                 txn.getUserId(),
@@ -95,7 +95,7 @@ public class TxnJdbcRepository implements TxnRepository {
     }
 
     @Override
-    public int update(Txn txn) {
+    public int update(Transaction txn) {
         return jdbcTemplate.update(UPDATE,
                 txn.getAccountId(),
                 txn.getCategoryId(),
@@ -115,7 +115,7 @@ public class TxnJdbcRepository implements TxnRepository {
         return jdbcTemplate.update(DELETE_BY_ID, id);
     }
 
-    private Page<Txn> paged(String selectSql, String countSql, Pageable pageable, Object... params) {
+    private Page<Transaction> paged(String selectSql, String countSql, Pageable pageable, Object... params) {
         int page = pageable.getPageNumber();
         int size = pageable.getPageSize();
         Long total = jdbcTemplate.queryForObject(countSql, Long.class, params);
@@ -126,14 +126,14 @@ public class TxnJdbcRepository implements TxnRepository {
         System.arraycopy(params, 0, queryParams, 0, params.length);
         queryParams[params.length] = size;
         queryParams[params.length + 1] = (long) page * size;
-        List<Txn> content = jdbcTemplate.query(selectSql, ROW_MAPPER, queryParams);
+        List<Transaction> content = jdbcTemplate.query(selectSql, ROW_MAPPER, queryParams);
         return new PageImpl<>(content, PageRequest.of(page, size), total);
     }
 
-    private static final RowMapper<Txn> ROW_MAPPER = (rs, rowNum) -> {
+    private static final RowMapper<Transaction> ROW_MAPPER = (rs, rowNum) -> {
         String catId = rs.getString("category_id");
         java.sql.Date postDate = rs.getDate("post_date");
-        return Txn.builder()
+        return Transaction.builder()
                 .id(UUID.fromString(rs.getString("id")))
                 .userId(UUID.fromString(rs.getString("user_id")))
                 .accountId(UUID.fromString(rs.getString("account_id")))
