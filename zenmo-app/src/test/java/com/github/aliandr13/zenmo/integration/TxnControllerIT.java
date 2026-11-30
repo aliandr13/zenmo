@@ -80,7 +80,7 @@ class TxnControllerIT {
                 account.id(),
                 null,
                 txnDate,
-                null,
+                txnDate,
                 new BigDecimal("-50.00"),
                 "USD",
                 "Coffee shop",
@@ -203,6 +203,91 @@ class TxnControllerIT {
         assertThat(page.totalElements()).isZero();
     }
 
+    @Test
+    void updatePendingToPostedAndBackReconcilesBalance() {
+        String token = loginAndGetToken();
+        AccountResponse account = createAccount(token,
+                new AccountRequest("Checking", CHECKING, "USD", null, new BigDecimal("1000.00"), null, null, null));
+        TxnResponse pending = createTxn(token, account.id(), "-50.00", "USD", TransactionStatus.PENDING);
+        LocalDate postDate = LocalDate.now();
+
+        TxnResponse posted = updateTxn(token, pending.id(), new TxnRequest(
+                account.id(), null, pending.transactionDate(), postDate, new BigDecimal("-50.00"), "USD",
+                "Groceries", null, TransactionStatus.POSTED));
+        assertThat(posted.id()).isEqualTo(pending.id());
+        assertThat(posted.status()).isEqualTo(TransactionStatus.POSTED);
+        assertThat(posted.postDate()).isEqualTo(postDate);
+        assertThat(getAccount(token, account.id()).currentBalance()).isEqualByComparingTo("950.00");
+
+        TxnResponse gotten = IntegrationTestRestClient.create().get()
+                .uri(base() + "/api/transactions/" + pending.id())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .retrieve()
+                .body(TxnResponse.class);
+        assertThat(gotten.postDate()).isEqualTo(postDate);
+        assertThat(gotten.description()).isEqualTo("Groceries");
+
+        updateTxn(token, pending.id(), new TxnRequest(
+                account.id(), null, pending.transactionDate(), postDate, new BigDecimal("-80.00"), "USD",
+                null, null, TransactionStatus.POSTED));
+        assertThat(getAccount(token, account.id()).currentBalance()).isEqualByComparingTo("920.00");
+
+        TxnResponse backToPending = updateTxn(token, pending.id(), new TxnRequest(
+                account.id(), null, pending.transactionDate(), postDate, new BigDecimal("-80.00"), "USD",
+                null, null, TransactionStatus.PENDING));
+        assertThat(backToPending.postDate()).isNull();
+        assertThat(getAccount(token, account.id()).currentBalance()).isEqualByComparingTo("1000.00");
+    }
+
+    @Test
+    void postedWithoutPostDateIsRejected() {
+        String token = loginAndGetToken();
+        AccountResponse account = createAccount(token,
+                new AccountRequest("Checking", CHECKING, "USD", null, new BigDecimal("1000.00"), null, null, null));
+        TxnRequest noPostDate = new TxnRequest(
+                account.id(), null, LocalDate.now(), null, new BigDecimal("-50.00"), "USD",
+                null, null, TransactionStatus.POSTED);
+
+        assertThatThrownBy(() -> IntegrationTestRestClient.create().post()
+                .uri(base() + "/api/transactions")
+                .contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .body(noPostDate)
+                .retrieve()
+                .toBodilessEntity())
+                .isInstanceOf(HttpClientErrorException.BadRequest.class);
+
+        TxnResponse pending = createTxn(token, account.id(), "-50.00", "USD", TransactionStatus.PENDING);
+        assertThatThrownBy(() -> updateTxn(token, pending.id(), noPostDate))
+                .isInstanceOf(HttpClientErrorException.BadRequest.class);
+        assertThat(getAccount(token, account.id()).currentBalance()).isEqualByComparingTo("1000.00");
+    }
+
+    @Test
+    void updateOfAnotherUsersTransactionIsNotFound() {
+        String ownerToken = loginAndGetToken();
+        AccountResponse account = createAccount(ownerToken,
+                new AccountRequest("Checking", CHECKING, "USD", null, new BigDecimal("1000.00"), null, null, null));
+        TxnResponse txn = createTxn(ownerToken, account.id(), "-50.00", "USD", TransactionStatus.PENDING);
+        String otherToken = loginAndGetToken();
+
+        assertThatThrownBy(() -> updateTxn(otherToken, txn.id(), new TxnRequest(
+                account.id(), null, LocalDate.now(), LocalDate.now(), new BigDecimal("-50.00"), "USD",
+                null, null, TransactionStatus.POSTED)))
+                .isInstanceOf(HttpClientErrorException.NotFound.class);
+        assertThat(getAccount(ownerToken, account.id()).currentBalance()).isEqualByComparingTo("1000.00");
+    }
+
+    private TxnResponse updateTxn(String token, UUID id, TxnRequest request) {
+        return IntegrationTestRestClient.create().put()
+                .uri(base() + "/api/transactions/" + id)
+                .contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .body(request)
+                .retrieve()
+                .body(TxnResponse.class);
+    }
+
     private AccountResponse createAccount(String token, AccountRequest request) {
         return IntegrationTestRestClient.create().post()
                 .uri(base() + "/api/accounts")
@@ -223,8 +308,9 @@ class TxnControllerIT {
 
     private TxnResponse createTxn(
             String token, UUID accountId, String amount, String currency, TransactionStatus status) {
+        LocalDate postDate = status == TransactionStatus.POSTED ? LocalDate.now() : null;
         TxnRequest request = new TxnRequest(
-                accountId, null, LocalDate.now(), null, new BigDecimal(amount), currency,
+                accountId, null, LocalDate.now(), postDate, new BigDecimal(amount), currency,
                 null, null, status);
         return IntegrationTestRestClient.create().post()
                 .uri(base() + "/api/transactions")

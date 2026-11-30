@@ -35,6 +35,9 @@ public class TxnJdbcRepository implements TxnRepository {
             "SELECT COUNT(1) FROM transactions WHERE user_id = ? AND account_id = ?";
     private static final String INSERT =
             "INSERT INTO transactions (id, user_id, account_id, category_id, transaction_date, post_date, amount, currency, description, merchant, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+    private static final String UPDATE =
+            "UPDATE transactions SET account_id = ?, category_id = ?, transaction_date = ?, post_date = ?, amount = ?, "
+                    + "currency = ?, description = ?, merchant = ?, status = ? WHERE id = ? AND user_id = ?";
 
     private final JdbcTemplate jdbcTemplate;
 
@@ -82,6 +85,22 @@ public class TxnJdbcRepository implements TxnRepository {
                 txn.getMerchant(),
                 txn.getStatus().name(),
                 Timestamp.from(txn.getCreatedAt()));
+    }
+
+    @Override
+    public void update(Txn txn) {
+        jdbcTemplate.update(UPDATE,
+                txn.getAccountId(),
+                txn.getCategoryId(),
+                txn.getTransactionDate(),
+                txn.getPostDate(),
+                txn.getAmount(),
+                txn.getCurrency(),
+                txn.getDescription(),
+                txn.getMerchant(),
+                txn.getStatus().name(),
+                txn.getId(),
+                txn.getUserId());
     }
 
     @Override

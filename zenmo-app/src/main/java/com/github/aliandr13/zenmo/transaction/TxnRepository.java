@@ -44,6 +44,12 @@ public interface TxnRepository {
     void save(Txn txn);
 
     /**
+     * Updates the editable fields of an existing transaction owned by {@code txn.getUserId()}.
+     * {@code id}, {@code userId} and {@code createdAt} are not changed.
+     */
+    void update(Txn txn);
+
+    /**
      * Deletes a transaction by id.
      */
     void deleteById(UUID id);

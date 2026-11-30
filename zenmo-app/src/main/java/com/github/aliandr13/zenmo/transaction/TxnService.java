@@ -8,6 +8,7 @@ import com.github.aliandr13.zenmo.security.CurrentUser;
 import com.github.aliandr13.zenmo.transaction.dto.TxnRequest;
 import com.github.aliandr13.zenmo.transaction.dto.TxnResponse;
 import com.github.aliandr13.zenmo.utils.StringUtils;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Optional;
@@ -90,33 +91,32 @@ public class TxnService {
     @Transactional
     public TxnResponse create(TxnRequest request) {
         CurrentUser user = authFacade.currentUser();
-        Account account = accountRepository
-                .findByIdAndUserId(request.accountId(), user.userId())
-                .orElseThrow(() -> new NotFoundException("Account not found"));
-        if (!account.getCurrency().equalsIgnoreCase(request.currency())) {
-            throw new IllegalArgumentException(
-                    "Transaction currency " + request.currency()
-                            + " does not match account currency " + account.getCurrency());
-        }
-        Txn txn = new Txn(
-                UUID.randomUUID(),
-                user.userId(),
-                request.accountId(),
-                request.categoryId(),
-                request.transactionDate(),
-                request.postDate(),
-                request.amount(),
-                request.currency(),
-                StringUtils.trimToNull(request.description()),
-                request.merchant(),
-                request.status(),
-                Instant.now()
-        );
+        validate(request, user);
+        Txn txn = toTxn(UUID.randomUUID(), user.userId(), request, Instant.now());
         txnRepository.save(txn);
-        if (txn.getStatus() == TransactionStatus.POSTED) {
-            accountRepository.adjustBalance(txn.getAccountId(), user.userId(), txn.getAmount());
-        }
+        applyBalance(txn, txn.getAmount());
         return TxnResponse.from(txn);
+    }
+
+    /**
+     * Updates a transaction of the current user.
+     *
+     * <p>The balance effect of the old version is reversed (if it was {@link TransactionStatus#POSTED}) and the
+     * effect of the new version is applied (if it is POSTED). This covers PENDING → POSTED, POSTED → PENDING,
+     * amount changes and moving the transaction to another account.
+     */
+    @Transactional
+    public TxnResponse update(UUID id, TxnRequest request) {
+        CurrentUser user = authFacade.currentUser();
+        Txn existing = txnRepository
+                .findByIdAndUserId(id, user.userId())
+                .orElseThrow(() -> new NotFoundException("Transaction not found"));
+        validate(request, user);
+        Txn updated = toTxn(id, user.userId(), request, existing.getCreatedAt());
+        txnRepository.update(updated);
+        applyBalance(existing, existing.getAmount().negate());
+        applyBalance(updated, updated.getAmount());
+        return TxnResponse.from(updated);
     }
 
     /**
@@ -131,8 +131,53 @@ public class TxnService {
                 .findByIdAndUserId(id, user.userId())
                 .orElseThrow(() -> new NotFoundException("Transaction not found"));
         txnRepository.deleteById(id);
+        applyBalance(txn, txn.getAmount().negate());
+    }
+
+    /**
+     * Checks that the account exists and belongs to the user, that the currency matches it, and that a POSTED
+     * transaction has a post date.
+     */
+    private void validate(TxnRequest request, CurrentUser user) {
+        Account account = accountRepository
+                .findByIdAndUserId(request.accountId(), user.userId())
+                .orElseThrow(() -> new NotFoundException("Account not found"));
+        if (!account.getCurrency().equalsIgnoreCase(request.currency())) {
+            throw new IllegalArgumentException(
+                    "Transaction currency " + request.currency()
+                            + " does not match account currency " + account.getCurrency());
+        }
+        if (request.status() == TransactionStatus.POSTED && request.postDate() == null) {
+            throw new IllegalArgumentException("Posted date is required when status is POSTED");
+        }
+    }
+
+    /**
+     * Builds the transaction to store. A PENDING transaction never keeps a post date.
+     */
+    private static Txn toTxn(UUID id, UUID userId, TxnRequest request, Instant createdAt) {
+        return new Txn(
+                id,
+                userId,
+                request.accountId(),
+                request.categoryId(),
+                request.transactionDate(),
+                request.status() == TransactionStatus.POSTED ? request.postDate() : null,
+                request.amount(),
+                request.currency(),
+                StringUtils.trimToNull(request.description()),
+                request.merchant(),
+                request.status(),
+                createdAt
+        );
+    }
+
+    /**
+     * Adds {@code delta} to the transaction's account balance if the transaction is POSTED.
+     */
+    private void applyBalance(Txn txn, BigDecimal delta) {
         if (txn.getStatus() == TransactionStatus.POSTED) {
-            accountRepository.adjustBalance(txn.getAccountId(), user.userId(), txn.getAmount().negate());
+            accountRepository.adjustBalance(txn.getAccountId(), txn.getUserId(), delta);
         }
     }
 }
