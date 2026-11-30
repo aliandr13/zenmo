@@ -13,6 +13,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Optional;
 import java.util.UUID;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -21,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * Application service for transaction operations.
  */
+@Slf4j
 @Service
 public class TxnService {
 
@@ -91,10 +93,13 @@ public class TxnService {
     @Transactional
     public TxnResponse create(TxnRequest request) {
         CurrentUser user = authFacade.currentUser();
-        validate(request, user);
+        validate("create", null, request, user);
         Txn txn = toTxn(UUID.randomUUID(), user.userId(), request, Instant.now());
         txnRepository.save(txn);
         applyBalance(txn, txn.getAmount());
+        log.info("Transaction created: id={}, user={}, account={}, status={}, postDate={}, balanceAdjusted={}",
+                txn.getId(), user.userId(), txn.getAccountId(), txn.getStatus(), txn.getPostDate(),
+                txn.getStatus() == TransactionStatus.POSTED);
         return TxnResponse.from(txn);
     }
 
@@ -110,12 +115,18 @@ public class TxnService {
         CurrentUser user = authFacade.currentUser();
         Txn existing = txnRepository
                 .findByIdAndUserId(id, user.userId())
-                .orElseThrow(() -> new NotFoundException("Transaction not found"));
-        validate(request, user);
+                .orElseThrow(() -> {
+                    log.warn("Transaction update rejected: id={}, user={}: transaction not found", id, user.userId());
+                    return new NotFoundException("Transaction not found");
+                });
+        validate("update", id, request, user);
         Txn updated = toTxn(id, user.userId(), request, existing.getCreatedAt());
         txnRepository.update(updated);
         applyBalance(existing, existing.getAmount().negate());
         applyBalance(updated, updated.getAmount());
+        log.info("Transaction updated: id={}, user={}, account={} -> {}, status={} -> {}, postDate={} -> {}",
+                id, user.userId(), existing.getAccountId(), updated.getAccountId(),
+                existing.getStatus(), updated.getStatus(), existing.getPostDate(), updated.getPostDate());
         return TxnResponse.from(updated);
     }
 
@@ -136,20 +147,26 @@ public class TxnService {
 
     /**
      * Checks that the account exists and belongs to the user, that the currency matches it, and that a POSTED
-     * transaction has a post date.
+     * transaction has a post date. Rejections are logged with the operation ({@code create}/{@code update}).
      */
-    private void validate(TxnRequest request, CurrentUser user) {
+    private void validate(String operation, UUID txnId, TxnRequest request, CurrentUser user) {
         Account account = accountRepository
                 .findByIdAndUserId(request.accountId(), user.userId())
-                .orElseThrow(() -> new NotFoundException("Account not found"));
+                .orElseThrow(() -> rejected(operation, txnId, user, new NotFoundException("Account not found")));
         if (!account.getCurrency().equalsIgnoreCase(request.currency())) {
-            throw new IllegalArgumentException(
+            throw rejected(operation, txnId, user, new IllegalArgumentException(
                     "Transaction currency " + request.currency()
-                            + " does not match account currency " + account.getCurrency());
+                            + " does not match account currency " + account.getCurrency()));
         }
         if (request.status() == TransactionStatus.POSTED && request.postDate() == null) {
-            throw new IllegalArgumentException("Posted date is required when status is POSTED");
+            throw rejected(operation, txnId, user,
+                    new IllegalArgumentException("Posted date is required when status is POSTED"));
         }
+    }
+
+    private static <E extends RuntimeException> E rejected(String operation, UUID txnId, CurrentUser user, E ex) {
+        log.warn("Transaction {} rejected: id={}, user={}: {}", operation, txnId, user.userId(), ex.getMessage());
+        return ex;
     }
 
     /**
