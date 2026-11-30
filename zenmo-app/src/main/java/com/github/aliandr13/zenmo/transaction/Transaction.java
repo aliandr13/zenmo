@@ -16,7 +16,7 @@ import lombok.NoArgsConstructor;
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
-public class Txn {
+public class Transaction {
 
     private UUID id;
     private UUID userId;

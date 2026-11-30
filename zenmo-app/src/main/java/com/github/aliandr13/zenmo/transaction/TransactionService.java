@@ -6,9 +6,10 @@ import com.github.aliandr13.zenmo.repository.AccountRepository;
 import com.github.aliandr13.zenmo.repository.CategoryRepository;
 import com.github.aliandr13.zenmo.security.AuthFacade;
 import com.github.aliandr13.zenmo.security.CurrentUser;
-import com.github.aliandr13.zenmo.transaction.dto.TxnRequest;
-import com.github.aliandr13.zenmo.transaction.dto.TxnResponse;
+import com.github.aliandr13.zenmo.transaction.dto.TransactionRequest;
+import com.github.aliandr13.zenmo.transaction.dto.TransactionResponse;
 import com.github.aliandr13.zenmo.utils.StringUtils;
+import com.github.aliandr13.zenmo.utils.UuidUtils;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -25,9 +26,9 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Slf4j
 @Service
-public class TxnService {
+public class TransactionService {
 
-    private final TxnRepository txnRepository;
+    private final TransactionRepository transactionRepository;
     private final AccountRepository accountRepository;
     private final CategoryRepository categoryRepository;
     private final AuthFacade authFacade;
@@ -35,12 +36,12 @@ public class TxnService {
     /**
      * Constructor.
      */
-    public TxnService(
-            TxnRepository txnRepository,
+    public TransactionService(
+            TransactionRepository transactionRepository,
             AccountRepository accountRepository,
             CategoryRepository categoryRepository,
             AuthFacade authFacade) {
-        this.txnRepository = txnRepository;
+        this.transactionRepository = transactionRepository;
         this.accountRepository = accountRepository;
         this.categoryRepository = categoryRepository;
         this.authFacade = authFacade;
@@ -50,7 +51,7 @@ public class TxnService {
      * Returns a page of transactions for the current user, optionally filtered.
      */
     @Transactional(readOnly = true)
-    public Page<TxnResponse> list(
+    public Page<TransactionResponse> list(
             Optional<UUID> accountId,
             Optional<LocalDate> fromDate,
             Optional<LocalDate> toDate,
@@ -60,32 +61,32 @@ public class TxnService {
             if (!accountRepository.existsByIdAndUserId(accountId.get(), user.userId())) {
                 throw new NotFoundException("Account not found");
             }
-            return txnRepository
+            return transactionRepository
                     .findByUserIdAndAccountIdOrderByTransactionDateDescCreatedAtDesc(
                             user.userId(), accountId.get(), pageable)
-                    .map(TxnResponse::from);
+                    .map(TransactionResponse::from);
         }
         if (fromDate.isPresent() && toDate.isPresent()) {
-            return txnRepository
+            return transactionRepository
                     .findByUserIdAndTransactionDateBetweenOrderByTransactionDateDescCreatedAtDesc(
                             user.userId(), fromDate.get(), toDate.get(), pageable)
-                    .map(TxnResponse::from);
+                    .map(TransactionResponse::from);
         }
-        return txnRepository
+        return transactionRepository
                 .findByUserIdOrderByTransactionDateDescCreatedAtDesc(user.userId(), pageable)
-                .map(TxnResponse::from);
+                .map(TransactionResponse::from);
     }
 
     /**
      * Returns a single transaction by id for the current user.
      */
     @Transactional(readOnly = true)
-    public TxnResponse get(UUID id) {
+    public TransactionResponse get(UUID id) {
         CurrentUser user = authFacade.currentUser();
-        Txn txn = txnRepository
+        Transaction txn = transactionRepository
                 .findByIdAndUserId(id, user.userId())
                 .orElseThrow(() -> new NotFoundException("Transaction not found"));
-        return TxnResponse.from(txn);
+        return TransactionResponse.from(txn);
     }
 
     /**
@@ -95,16 +96,16 @@ public class TxnService {
      * balance (negative = money out, positive = money in). A pending transaction leaves the balance as is.
      */
     @Transactional
-    public TxnResponse create(TxnRequest request) {
+    public TransactionResponse create(TransactionRequest request) {
         CurrentUser user = authFacade.currentUser();
         validate("create", null, request, user);
-        Txn txn = toTxn(UUID.randomUUID(), user.userId(), request, Instant.now());
-        txnRepository.save(txn);
+        Transaction txn = toTransaction(UuidUtils.uuidV7(), user.userId(), request, Instant.now());
+        transactionRepository.save(txn);
         applyBalance(txn, txn.getAmount());
         log.info("Transaction created: id={}, user={}, account={}, status={}, postDate={}, balanceAdjusted={}",
                 txn.getId(), user.userId(), txn.getAccountId(), txn.getStatus(), txn.getPostDate(),
                 txn.getStatus() == TransactionStatus.POSTED);
-        return TxnResponse.from(txn);
+        return TransactionResponse.from(txn);
     }
 
     /**
@@ -118,14 +119,14 @@ public class TxnService {
      * the same balance change.
      */
     @Transactional
-    public TxnResponse update(UUID id, TxnRequest request) {
+    public TransactionResponse update(UUID id, TransactionRequest request) {
         CurrentUser user = authFacade.currentUser();
-        Txn existing = txnRepository
+        Transaction existing = transactionRepository
                 .findByIdAndUserIdForUpdate(id, user.userId())
                 .orElseThrow(() -> rejected("update", id, user, new NotFoundException("Transaction not found")));
         validate("update", id, request, user);
-        Txn updated = toTxn(id, user.userId(), request, existing.getCreatedAt());
-        if (txnRepository.update(updated) == 0) {
+        Transaction updated = toTransaction(id, user.userId(), request, existing.getCreatedAt());
+        if (transactionRepository.update(updated) == 0) {
             throw rejected("update", id, user, new NotFoundException("Transaction not found"));
         }
         applyBalance(existing, existing.getAmount().negate());
@@ -133,7 +134,7 @@ public class TxnService {
         log.info("Transaction updated: id={}, user={}, account={} -> {}, status={} -> {}, postDate={} -> {}",
                 id, user.userId(), existing.getAccountId(), updated.getAccountId(),
                 existing.getStatus(), updated.getStatus(), existing.getPostDate(), updated.getPostDate());
-        return TxnResponse.from(updated);
+        return TransactionResponse.from(updated);
     }
 
     /**
@@ -145,10 +146,10 @@ public class TxnService {
     @Transactional
     public void delete(UUID id) {
         CurrentUser user = authFacade.currentUser();
-        Txn txn = txnRepository
+        Transaction txn = transactionRepository
                 .findByIdAndUserIdForUpdate(id, user.userId())
                 .orElseThrow(() -> new NotFoundException("Transaction not found"));
-        if (txnRepository.deleteById(id) == 0) {
+        if (transactionRepository.deleteById(id) == 0) {
             throw new NotFoundException("Transaction not found");
         }
         applyBalance(txn, txn.getAmount().negate());
@@ -159,7 +160,7 @@ public class TxnService {
      * the account, and that a POSTED transaction has a post date that is not before its transaction date.
      * Rejections are logged with the operation ({@code create}/{@code update}).
      */
-    private void validate(String operation, UUID txnId, TxnRequest request, CurrentUser user) {
+    private void validate(String operation, UUID txnId, TransactionRequest request, CurrentUser user) {
         Account account = accountRepository
                 .findByIdAndUserId(request.accountId(), user.userId())
                 .orElseThrow(() -> rejected(operation, txnId, user, new NotFoundException("Account not found")));
@@ -176,7 +177,7 @@ public class TxnService {
             throw rejected(operation, txnId, user,
                     new IllegalArgumentException("Posted date is required when status is POSTED"));
         }
-        // Only checked for POSTED: a PENDING request's postDate is discarded (see toTxn), so it can't be wrong.
+        // Only checked for POSTED: a PENDING request's postDate is discarded (see toTransaction), so it can't be wrong.
         if (request.status() == TransactionStatus.POSTED && request.postDate().isBefore(request.transactionDate())) {
             throw rejected(operation, txnId, user,
                     new IllegalArgumentException("Posted date cannot be before the transaction date"));
@@ -191,8 +192,8 @@ public class TxnService {
     /**
      * Builds the transaction to store. A PENDING transaction never keeps a post date.
      */
-    private static Txn toTxn(UUID id, UUID userId, TxnRequest request, Instant createdAt) {
-        return new Txn(
+    private static Transaction toTransaction(UUID id, UUID userId, TransactionRequest request, Instant createdAt) {
+        return new Transaction(
                 id,
                 userId,
                 request.accountId(),
@@ -211,7 +212,7 @@ public class TxnService {
     /**
      * Adds {@code delta} to the transaction's account balance if the transaction is POSTED.
      */
-    private void applyBalance(Txn txn, BigDecimal delta) {
+    private void applyBalance(Transaction txn, BigDecimal delta) {
         if (txn.getStatus() == TransactionStatus.POSTED) {
             accountRepository.adjustBalance(txn.getAccountId(), txn.getUserId(), delta);
         }

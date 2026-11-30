@@ -1,7 +1,7 @@
 package com.github.aliandr13.zenmo.transaction.dto;
 
+import com.github.aliandr13.zenmo.transaction.Transaction;
 import com.github.aliandr13.zenmo.transaction.TransactionStatus;
-import com.github.aliandr13.zenmo.transaction.Txn;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -10,7 +10,7 @@ import java.util.UUID;
 /**
  * Response DTO for a transaction.
  */
-public record TxnResponse(
+public record TransactionResponse(
         UUID id,
         UUID accountId,
         UUID categoryId,
@@ -26,8 +26,8 @@ public record TxnResponse(
     /**
      * Builds a response from an entity.
      */
-    public static TxnResponse from(Txn t) {
-        return new TxnResponse(
+    public static TransactionResponse from(Transaction t) {
+        return new TransactionResponse(
                 t.getId(),
                 t.getAccountId(),
                 t.getCategoryId(),
