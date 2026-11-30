@@ -241,3 +241,7 @@ zenmo-app/src/main/java/com/github/aliandr13/zenmo/
 ## License
 
 Unset (see root `pom.xml`).
+
+## Workflow Test
+
+Temporary note added to verify the bot PR workflow. Safe to remove.
