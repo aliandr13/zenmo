@@ -109,19 +109,21 @@ public class TxnService {
      * <p>The balance effect of the old version is reversed (if it was {@link TransactionStatus#POSTED}) and the
      * effect of the new version is applied (if it is POSTED). This covers PENDING → POSTED, POSTED → PENDING,
      * amount changes and moving the transaction to another account.
+     *
+     * <p>The row is locked while it is read, so two concurrent updates of the same transaction cannot both apply
+     * the same balance change.
      */
     @Transactional
     public TxnResponse update(UUID id, TxnRequest request) {
         CurrentUser user = authFacade.currentUser();
         Txn existing = txnRepository
-                .findByIdAndUserId(id, user.userId())
-                .orElseThrow(() -> {
-                    log.warn("Transaction update rejected: id={}, user={}: transaction not found", id, user.userId());
-                    return new NotFoundException("Transaction not found");
-                });
+                .findByIdAndUserIdForUpdate(id, user.userId())
+                .orElseThrow(() -> rejected("update", id, user, new NotFoundException("Transaction not found")));
         validate("update", id, request, user);
         Txn updated = toTxn(id, user.userId(), request, existing.getCreatedAt());
-        txnRepository.update(updated);
+        if (txnRepository.update(updated) == 0) {
+            throw rejected("update", id, user, new NotFoundException("Transaction not found"));
+        }
         applyBalance(existing, existing.getAmount().negate());
         applyBalance(updated, updated.getAmount());
         log.info("Transaction updated: id={}, user={}, account={} -> {}, status={} -> {}, postDate={} -> {}",
@@ -133,15 +135,18 @@ public class TxnService {
     /**
      * Deletes a transaction by id for the current user.
      *
-     * <p>Deleting a {@link TransactionStatus#POSTED} transaction reverses its effect on the account balance.
+     * <p>Deleting a {@link TransactionStatus#POSTED} transaction reverses its effect on the account balance. The row
+     * is locked while it is read, so two concurrent deletes cannot both reverse it.
      */
     @Transactional
     public void delete(UUID id) {
         CurrentUser user = authFacade.currentUser();
         Txn txn = txnRepository
-                .findByIdAndUserId(id, user.userId())
+                .findByIdAndUserIdForUpdate(id, user.userId())
                 .orElseThrow(() -> new NotFoundException("Transaction not found"));
-        txnRepository.deleteById(id);
+        if (txnRepository.deleteById(id) == 0) {
+            throw new NotFoundException("Transaction not found");
+        }
         applyBalance(txn, txn.getAmount().negate());
     }
 

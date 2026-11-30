@@ -24,6 +24,7 @@ public class TxnJdbcRepository implements TxnRepository {
     private static final String DELETE_BY_ID = "DELETE FROM transactions WHERE id = ?";
     private static final String COUNT_BY_ID_AND_USER = "SELECT COUNT(*) FROM transactions WHERE id = ? AND user_id = ?";
     private static final String GET_BY_ID_AND_USER = "SELECT * FROM transactions WHERE id = ? AND user_id = ?";
+    private static final String GET_BY_ID_AND_USER_FOR_UPDATE = GET_BY_ID_AND_USER + " FOR UPDATE";
     private static final String GET_BY_USER_AND_DATE = "SELECT * FROM transactions WHERE user_id = ? AND transaction_date BETWEEN ? AND ?";
     private static final String COUNT_BY_USER_AND_DATE = "SELECT COUNT(1) FROM transactions WHERE user_id = ? AND transaction_date BETWEEN ? AND ?";
     private static final String GET_BY_USER =
@@ -65,6 +66,12 @@ public class TxnJdbcRepository implements TxnRepository {
     }
 
     @Override
+    public Optional<Txn> findByIdAndUserIdForUpdate(UUID id, UUID userId) {
+        List<Txn> list = jdbcTemplate.query(GET_BY_ID_AND_USER_FOR_UPDATE, ROW_MAPPER, id, userId);
+        return list.isEmpty() ? Optional.empty() : Optional.of(list.getFirst());
+    }
+
+    @Override
     public boolean existsByIdAndUserId(UUID id, UUID userId) {
         Long count = jdbcTemplate.queryForObject(COUNT_BY_ID_AND_USER, Long.class, id, userId);
         return count != null && count > 0;
@@ -88,8 +95,8 @@ public class TxnJdbcRepository implements TxnRepository {
     }
 
     @Override
-    public void update(Txn txn) {
-        jdbcTemplate.update(UPDATE,
+    public int update(Txn txn) {
+        return jdbcTemplate.update(UPDATE,
                 txn.getAccountId(),
                 txn.getCategoryId(),
                 txn.getTransactionDate(),
@@ -104,8 +111,8 @@ public class TxnJdbcRepository implements TxnRepository {
     }
 
     @Override
-    public void deleteById(UUID id) {
-        jdbcTemplate.update(DELETE_BY_ID, id);
+    public int deleteById(UUID id) {
+        return jdbcTemplate.update(DELETE_BY_ID, id);
     }
 
     private Page<Txn> paged(String selectSql, String countSql, Pageable pageable, Object... params) {

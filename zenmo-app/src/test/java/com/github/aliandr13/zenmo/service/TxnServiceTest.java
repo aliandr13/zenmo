@@ -347,8 +347,9 @@ class TxnServiceTest {
         LocalDate postDate = LocalDate.of(2026, 11, 2);
         Txn existing = txn(txnId, userId, accountId, "-50.00", TransactionStatus.PENDING);
         givenUser(userId);
-        given(txnRepository.findByIdAndUserId(txnId, userId)).willReturn(Optional.of(existing));
+        given(txnRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.of(existing));
         givenAccount(accountId, userId, AccountType.CHECKING, "USD");
+        given(txnRepository.update(any(Txn.class))).willReturn(1);
 
         TxnResponse response = txnService.update(txnId,
                 requestWithPostDate(accountId, "-50.00", "USD", TransactionStatus.POSTED, postDate));
@@ -369,9 +370,10 @@ class TxnServiceTest {
         UUID accountId = UUID.randomUUID();
         UUID txnId = UUID.randomUUID();
         givenUser(userId);
-        given(txnRepository.findByIdAndUserId(txnId, userId)).willReturn(Optional.of(
+        given(txnRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.of(
                 txn(txnId, userId, accountId, "-50.00", TransactionStatus.POSTED)));
         givenAccount(accountId, userId, AccountType.CHECKING, "USD");
+        given(txnRepository.update(any(Txn.class))).willReturn(1);
 
         TxnResponse response = txnService.update(txnId,
                 requestWithPostDate(accountId, "-50.00", "USD", TransactionStatus.PENDING, LocalDate.of(2026, 11, 2)));
@@ -387,9 +389,10 @@ class TxnServiceTest {
         UUID accountId = UUID.randomUUID();
         UUID txnId = UUID.randomUUID();
         givenUser(userId);
-        given(txnRepository.findByIdAndUserId(txnId, userId)).willReturn(Optional.of(
+        given(txnRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.of(
                 txn(txnId, userId, accountId, "-50.00", TransactionStatus.POSTED)));
         givenAccount(accountId, userId, AccountType.CHECKING, "USD");
+        given(txnRepository.update(any(Txn.class))).willReturn(1);
 
         txnService.update(txnId, request(accountId, "-80.00", "USD", TransactionStatus.POSTED));
 
@@ -405,9 +408,10 @@ class TxnServiceTest {
         UUID newAccountId = UUID.randomUUID();
         UUID txnId = UUID.randomUUID();
         givenUser(userId);
-        given(txnRepository.findByIdAndUserId(txnId, userId)).willReturn(Optional.of(
+        given(txnRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.of(
                 txn(txnId, userId, oldAccountId, "-50.00", TransactionStatus.POSTED)));
         givenAccount(newAccountId, userId, AccountType.CHECKING, "USD");
+        given(txnRepository.update(any(Txn.class))).willReturn(1);
 
         txnService.update(txnId, request(newAccountId, "-50.00", "USD", TransactionStatus.POSTED));
 
@@ -421,9 +425,10 @@ class TxnServiceTest {
         UUID accountId = UUID.randomUUID();
         UUID txnId = UUID.randomUUID();
         givenUser(userId);
-        given(txnRepository.findByIdAndUserId(txnId, userId)).willReturn(Optional.of(
+        given(txnRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.of(
                 txn(txnId, userId, accountId, "-50.00", TransactionStatus.PENDING)));
         givenAccount(accountId, userId, AccountType.CHECKING, "USD");
+        given(txnRepository.update(any(Txn.class))).willReturn(1);
 
         txnService.update(txnId, request(accountId, "-70.00", "USD", TransactionStatus.PENDING));
 
@@ -436,7 +441,7 @@ class TxnServiceTest {
         UUID userId = UUID.randomUUID();
         UUID txnId = UUID.randomUUID();
         givenUser(userId);
-        given(txnRepository.findByIdAndUserId(txnId, userId)).willReturn(Optional.empty());
+        given(txnRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.empty());
 
         assertThatThrownBy(() -> txnService.update(txnId,
                 request(UUID.randomUUID(), "-5.00", "USD", TransactionStatus.POSTED)))
@@ -452,7 +457,7 @@ class TxnServiceTest {
         UUID accountId = UUID.randomUUID();
         UUID txnId = UUID.randomUUID();
         givenUser(userId);
-        given(txnRepository.findByIdAndUserId(txnId, userId)).willReturn(Optional.of(
+        given(txnRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.of(
                 txn(txnId, userId, UUID.randomUUID(), "-50.00", TransactionStatus.POSTED)));
         given(accountRepository.findByIdAndUserId(accountId, userId)).willReturn(Optional.empty());
 
@@ -470,7 +475,7 @@ class TxnServiceTest {
         UUID accountId = UUID.randomUUID();
         UUID txnId = UUID.randomUUID();
         givenUser(userId);
-        given(txnRepository.findByIdAndUserId(txnId, userId)).willReturn(Optional.of(
+        given(txnRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.of(
                 txn(txnId, userId, accountId, "-50.00", TransactionStatus.PENDING)));
         givenAccount(accountId, userId, AccountType.CHECKING, "USD");
 
@@ -488,7 +493,7 @@ class TxnServiceTest {
         UUID accountId = UUID.randomUUID();
         UUID txnId = UUID.randomUUID();
         givenUser(userId);
-        given(txnRepository.findByIdAndUserId(txnId, userId)).willReturn(Optional.of(
+        given(txnRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.of(
                 txn(txnId, userId, accountId, "-50.00", TransactionStatus.PENDING)));
         givenAccount(accountId, userId, AccountType.CHECKING, "USD");
 
@@ -501,13 +506,47 @@ class TxnServiceTest {
     }
 
     @Test
+    void updateThrowsWhenRowDisappearsBeforeUpdate() {
+        UUID userId = UUID.randomUUID();
+        UUID accountId = UUID.randomUUID();
+        UUID txnId = UUID.randomUUID();
+        givenUser(userId);
+        given(txnRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.of(
+                txn(txnId, userId, accountId, "-50.00", TransactionStatus.POSTED)));
+        givenAccount(accountId, userId, AccountType.CHECKING, "USD");
+        given(txnRepository.update(any(Txn.class))).willReturn(0);
+
+        assertThatThrownBy(() -> txnService.update(txnId,
+                request(accountId, "-50.00", "USD", TransactionStatus.POSTED)))
+                .isInstanceOf(NotFoundException.class)
+                .hasMessageContaining("Transaction not found");
+        verify(accountRepository, never()).adjustBalance(any(), any(), any());
+    }
+
+    @Test
+    void deleteThrowsWhenRowDisappearsBeforeDelete() {
+        UUID userId = UUID.randomUUID();
+        UUID txnId = UUID.randomUUID();
+        givenUser(userId);
+        given(txnRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.of(
+                txn(txnId, userId, UUID.randomUUID(), "-50.00", TransactionStatus.POSTED)));
+        given(txnRepository.deleteById(txnId)).willReturn(0);
+
+        assertThatThrownBy(() -> txnService.delete(txnId))
+                .isInstanceOf(NotFoundException.class)
+                .hasMessageContaining("Transaction not found");
+        verify(accountRepository, never()).adjustBalance(any(), any(), any());
+    }
+
+    @Test
     void deletePostedReversesBalance() {
         UUID userId = UUID.randomUUID();
         UUID accountId = UUID.randomUUID();
         UUID txnId = UUID.randomUUID();
         givenUser(userId);
-        given(txnRepository.findByIdAndUserId(txnId, userId)).willReturn(Optional.of(
+        given(txnRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.of(
                 txn(txnId, userId, accountId, "-50.00", TransactionStatus.POSTED)));
+        given(txnRepository.deleteById(txnId)).willReturn(1);
 
         txnService.delete(txnId);
 
@@ -520,8 +559,9 @@ class TxnServiceTest {
         UUID userId = UUID.randomUUID();
         UUID txnId = UUID.randomUUID();
         givenUser(userId);
-        given(txnRepository.findByIdAndUserId(txnId, userId)).willReturn(Optional.of(
+        given(txnRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.of(
                 txn(txnId, userId, UUID.randomUUID(), "-50.00", TransactionStatus.PENDING)));
+        given(txnRepository.deleteById(txnId)).willReturn(1);
 
         txnService.delete(txnId);
 
@@ -534,7 +574,7 @@ class TxnServiceTest {
         UUID userId = UUID.randomUUID();
         UUID txnId = UUID.randomUUID();
         givenUser(userId);
-        given(txnRepository.findByIdAndUserId(txnId, userId)).willReturn(Optional.empty());
+        given(txnRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.empty());
 
         assertThatThrownBy(() -> txnService.delete(txnId))
                 .isInstanceOf(NotFoundException.class)

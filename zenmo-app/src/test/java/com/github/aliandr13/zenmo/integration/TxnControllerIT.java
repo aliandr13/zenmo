@@ -13,6 +13,12 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.ArrayList;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -276,6 +282,64 @@ class TxnControllerIT {
                 null, null, TransactionStatus.POSTED)))
                 .isInstanceOf(HttpClientErrorException.NotFound.class);
         assertThat(getAccount(ownerToken, account.id()).currentBalance()).isEqualByComparingTo("1000.00");
+    }
+
+    @Test
+    void concurrentPendingToPostedUpdatesApplyBalanceOnce() throws Exception {
+        String token = loginAndGetToken();
+        AccountResponse account = createAccount(token,
+                new AccountRequest("Checking", CHECKING, "USD", null, new BigDecimal("1000.00"), null, null, null));
+        TxnResponse pending = createTxn(token, account.id(), "-50.00", "USD", TransactionStatus.PENDING);
+        TxnRequest post = new TxnRequest(
+                account.id(), null, pending.transactionDate(), LocalDate.now(), new BigDecimal("-50.00"), "USD",
+                null, null, TransactionStatus.POSTED);
+
+        runConcurrently(8, () -> updateTxn(token, pending.id(), post));
+
+        assertThat(getAccount(token, account.id()).currentBalance()).isEqualByComparingTo("950.00");
+    }
+
+    @Test
+    void concurrentDeletesReverseBalanceOnce() throws Exception {
+        String token = loginAndGetToken();
+        AccountResponse account = createAccount(token,
+                new AccountRequest("Checking", CHECKING, "USD", null, new BigDecimal("1000.00"), null, null, null));
+        TxnResponse posted = createTxn(token, account.id(), "-50.00", "USD", TransactionStatus.POSTED);
+
+        int succeeded = runConcurrently(8, () -> deleteTxn(token, posted.id()));
+
+        assertThat(succeeded).isEqualTo(1);
+        assertThat(getAccount(token, account.id()).currentBalance()).isEqualByComparingTo("1000.00");
+    }
+
+    /** Starts {@code n} copies of {@code call} at the same moment; returns how many completed without an error. */
+    private static int runConcurrently(int n, Runnable call) throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(n);
+        try {
+            CountDownLatch start = new CountDownLatch(1);
+            List<Future<Boolean>> results = new ArrayList<>();
+            for (int i = 0; i < n; i++) {
+                results.add(pool.submit(() -> {
+                    start.await();
+                    try {
+                        call.run();
+                        return true;
+                    } catch (HttpClientErrorException.NotFound e) {
+                        return false;
+                    }
+                }));
+            }
+            start.countDown();
+            int ok = 0;
+            for (Future<Boolean> r : results) {
+                if (r.get(30, TimeUnit.SECONDS)) {
+                    ok++;
+                }
+            }
+            return ok;
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     private TxnResponse updateTxn(String token, UUID id, TxnRequest request) {
