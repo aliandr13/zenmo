@@ -1,5 +1,6 @@
 # Maven build/test on every push and PR to main; Docker images publish to GHCR only after
-# a successful build on main (same workflow run, sequential jobs).
+# a successful build on main (same workflow run, sequential jobs). After publishing, old image versions
+# are pruned so only the 5 latest of each package remain.
 
 # This workflow uses actions that are not certified by GitHub.
 # They are provided by a third-party and are governed by separate terms of service,
@@ -68,6 +69,7 @@ jobs:
           context: .
           file: zenmo-app/Dockerfile
           push: true
+          provenance: false # one GHCR version per push (no attestation manifests), see cleanup job
           tags: |
             ghcr.io/${{ env.OWNER_LC }}/zenmo-back:${{ github.sha }}
             ghcr.io/${{ env.OWNER_LC }}/zenmo-back:latest
@@ -80,8 +82,30 @@ jobs:
           context: .
           file: zenmo-migrate/Dockerfile
           push: true
+          provenance: false # one GHCR version per push (no attestation manifests), see cleanup job
           tags: |
             ghcr.io/${{ env.OWNER_LC }}/zenmo-migrate:${{ github.sha }}
             ghcr.io/${{ env.OWNER_LC }}/zenmo-migrate:latest
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  cleanup:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+
+    steps:
+      - name: Prune old API image versions
+        uses: actions/delete-package-versions@v5
+        with:
+          package-name: zenmo-back
+          package-type: container
+          min-versions-to-keep: 5
+
+      - name: Prune old migrate image versions
+        uses: actions/delete-package-versions@v5
+        with:
+          package-name: zenmo-migrate
+          package-type: container
+          min-versions-to-keep: 5
