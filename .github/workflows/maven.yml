@@ -96,12 +96,32 @@ jobs:
       packages: write
 
     steps:
+      # One-off: removes the untagged child/attestation versions left by older pushes built with
+      # provenance. A no-op once those are gone (provenance is off); safe to delete later.
+      - name: Delete untagged API image versions
+        uses: actions/delete-package-versions@v5
+        with:
+          package-name: zenmo-back
+          package-type: container
+          min-versions-to-keep: 0
+          delete-only-untagged-versions: true
+
       - name: Prune old API image versions
         uses: actions/delete-package-versions@v5
         with:
           package-name: zenmo-back
           package-type: container
           min-versions-to-keep: 5
+
+      # One-off: removes the untagged child/attestation versions left by older pushes built with
+      # provenance. A no-op once those are gone (provenance is off); safe to delete later.
+      - name: Delete untagged migrate image versions
+        uses: actions/delete-package-versions@v5
+        with:
+          package-name: zenmo-migrate
+          package-type: container
+          min-versions-to-keep: 0
+          delete-only-untagged-versions: true
 
       - name: Prune old migrate image versions
         uses: actions/delete-package-versions@v5
