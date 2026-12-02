@@ -173,7 +173,8 @@ class AccountServiceTest {
                 .archived(false)
                 .createdAt(Instant.parse("2024-01-01T00:00:00Z"))
                 .build();
-        given(accountRepository.findByIdAndUserId(accountId, userId)).willReturn(Optional.of(existing));
+        given(accountRepository.findByIdAndUserIdForUpdate(accountId, userId)).willReturn(Optional.of(existing));
+        given(accountRepository.update(any(Account.class))).willReturn(1);
 
         AccountRequest request =
                 new AccountRequest(" New  ", AccountType.SAVINGS, "EUR", null, null, null, null, null);
@@ -218,7 +219,8 @@ class AccountServiceTest {
                 .archived(false)
                 .createdAt(Instant.now())
                 .build();
-        given(accountRepository.findByIdAndUserId(accountId, userId)).willReturn(Optional.of(existing));
+        given(accountRepository.findByIdAndUserIdForUpdate(accountId, userId)).willReturn(Optional.of(existing));
+        given(accountRepository.update(any(Account.class))).willReturn(1);
 
         AccountRequest request = new AccountRequest(
                 "Main",
@@ -243,7 +245,7 @@ class AccountServiceTest {
         UUID userId = UUID.randomUUID();
         UUID accountId = UUID.randomUUID();
         given(authFacade.currentUser()).willReturn(new CurrentUser(userId, "user@example.com"));
-        given(accountRepository.findByIdAndUserId(accountId, userId)).willReturn(Optional.empty());
+        given(accountRepository.findByIdAndUserIdForUpdate(accountId, userId)).willReturn(Optional.empty());
 
         AccountRequest request =
                 new AccountRequest("X", AccountType.CASH, "USD", null, null, null, null, null);
@@ -253,6 +255,22 @@ class AccountServiceTest {
                 .hasMessageContaining("Account not found");
 
         verifyNoMoreInteractions(accountRepository);
+    }
+
+    @Test
+    void updateThrowsWhenAccountDeletedBeforeTheWrite() {
+        UUID userId = UUID.randomUUID();
+        UUID accountId = UUID.randomUUID();
+        given(authFacade.currentUser()).willReturn(new CurrentUser(userId, "user@example.com"));
+        given(accountRepository.findByIdAndUserIdForUpdate(accountId, userId)).willReturn(Optional.of(
+                Account.builder().id(accountId).userId(userId).name("Main").type(AccountType.CASH).currency("USD")
+                        .currentBalance(BigDecimal.ZERO).createdAt(Instant.now()).build()));
+        given(accountRepository.update(any(Account.class))).willReturn(0);
+
+        assertThatThrownBy(() -> accountService.update(accountId,
+                new AccountRequest("Main", AccountType.CASH, "USD", null, null, null, null, null)))
+                .isInstanceOf(NotFoundException.class)
+                .hasMessageContaining("Account not found");
     }
 
     @Test
@@ -299,7 +317,7 @@ class AccountServiceTest {
         UUID userId = UUID.randomUUID();
         UUID accountId = UUID.randomUUID();
         given(authFacade.currentUser()).willReturn(new CurrentUser(userId, "user@example.com"));
-        given(accountRepository.findByIdAndUserId(accountId, userId)).willReturn(Optional.of(Account.builder()
+        given(accountRepository.findByIdAndUserIdForUpdate(accountId, userId)).willReturn(Optional.of(Account.builder()
                 .id(accountId).userId(userId).name("Old").type(AccountType.CHECKING).currency("USD")
                 .currentBalance(BigDecimal.ZERO).statementBalance(BigDecimal.ZERO).createdAt(Instant.now()).build()));
         willThrow(new DuplicateKeyException("dup")).given(accountRepository).update(any(Account.class));

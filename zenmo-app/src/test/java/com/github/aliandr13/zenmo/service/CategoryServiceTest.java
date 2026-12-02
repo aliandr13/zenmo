@@ -159,6 +159,7 @@ class CategoryServiceTest {
         given(categoryRepository.findByIdAndUserId(categoryId, userId)).willReturn(
                 Optional.of(new Category(categoryId, userId, "Food", null, "#ffffff", created)));
         given(categoryRepository.existsByIdAndUserId(parentId, userId)).willReturn(true);
+        given(categoryRepository.update(any(Category.class))).willReturn(1);
 
         CategoryResponse response = categoryService.update(
                 categoryId, new CategoryRequest("Groceries", parentId, "#00aa00"));
@@ -183,6 +184,7 @@ class CategoryServiceTest {
         given(authFacade.currentUser()).willReturn(new CurrentUser(userId, "user@example.com"));
         given(categoryRepository.findByIdAndUserId(categoryId, userId)).willReturn(
                 Optional.of(new Category(categoryId, userId, "Food", null, null, Instant.now())));
+        given(categoryRepository.update(any(Category.class))).willReturn(1);
 
         CategoryResponse response = categoryService.update(categoryId, new CategoryRequest(" Groceries\t", null, null));
 
@@ -203,6 +205,20 @@ class CategoryServiceTest {
                 .isInstanceOf(NotFoundException.class)
                 .hasMessageContaining("Category not found");
         verify(categoryRepository, never()).update(any(Category.class));
+    }
+
+    @Test
+    void updateThrowsWhenCategoryDeletedBeforeTheWrite() {
+        UUID userId = UUID.randomUUID();
+        UUID categoryId = UUID.randomUUID();
+        given(authFacade.currentUser()).willReturn(new CurrentUser(userId, "user@example.com"));
+        given(categoryRepository.findByIdAndUserId(categoryId, userId)).willReturn(
+                Optional.of(new Category(categoryId, userId, "Food", null, null, Instant.now())));
+        given(categoryRepository.update(any(Category.class))).willReturn(0);
+
+        assertThatThrownBy(() -> categoryService.update(categoryId, new CategoryRequest("Groceries", null, null)))
+                .isInstanceOf(NotFoundException.class)
+                .hasMessageContaining("Category not found");
     }
 
     @Test

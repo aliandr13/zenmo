@@ -56,8 +56,8 @@ public class CategoryJdbcRepository implements CategoryRepository {
     }
 
     @Override
-    public void update(Category category) {
-        jdbc.update(UPDATE,
+    public int update(Category category) {
+        return jdbc.update(UPDATE,
                 category.getName(),
                 category.getParentId(),
                 category.getColor(),

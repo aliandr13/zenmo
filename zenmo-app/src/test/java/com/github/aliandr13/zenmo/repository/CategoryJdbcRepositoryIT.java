@@ -149,8 +149,8 @@ class CategoryJdbcRepositoryIT {
         repository.save(sampleCategoryBuilder(parentId, USER_A).name("Parent").build());
         repository.save(sampleCategoryBuilder(categoryId, USER_A).name("Old").color("#fff").createdAt(created).build());
 
-        repository.update(sampleCategoryBuilder(categoryId, USER_A)
-                .name("New").parentId(parentId).color("#000").build());
+        assertThat(repository.update(sampleCategoryBuilder(categoryId, USER_A)
+                .name("New").parentId(parentId).color("#000").build())).isEqualTo(1);
 
         Category c = repository.findByIdAndUserId(categoryId, USER_A).orElseThrow();
         assertThat(c.getName()).isEqualTo("New");
@@ -164,7 +164,8 @@ class CategoryJdbcRepositoryIT {
         UUID categoryId = UUID.randomUUID();
         repository.save(sampleCategoryBuilder(categoryId, USER_A).name("Mine").build());
 
-        repository.update(sampleCategoryBuilder(categoryId, USER_B).name("Hijacked").build());
+        assertThat(repository.update(sampleCategoryBuilder(categoryId, USER_B).name("Hijacked").build())).isZero();
+        assertThat(repository.update(sampleCategoryBuilder(UUID.randomUUID(), USER_A).name("Ghost").build())).isZero();
 
         assertThat(repository.findByIdAndUserId(categoryId, USER_A).orElseThrow().getName()).isEqualTo("Mine");
     }
