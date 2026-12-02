@@ -9,6 +9,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.dao.DuplicateKeyException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -17,6 +18,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -237,6 +239,24 @@ class AccountJdbcRepositoryIT {
         assertThat(repository.deleteByIdAndUserId(accountId, USER_B)).isZero();
 
         assertThat(repository.findByIdAndUserId(accountId, USER_A)).isPresent();
+    }
+
+    @Test
+    void save_rejectsSameNameIgnoringCaseForSameUserAndType() {
+        repository.save(sampleAccountBuilder(UUID.randomUUID(), USER_A).name("Visa").build());
+
+        assertThatThrownBy(() -> repository.save(sampleAccountBuilder(UUID.randomUUID(), USER_A).name("VISA").build()))
+                .isInstanceOf(DuplicateKeyException.class);
+    }
+
+    @Test
+    void save_allowsSameNameForOtherTypeOrOtherUser() {
+        repository.save(sampleAccountBuilder(UUID.randomUUID(), USER_A).name("Visa").build());
+        repository.save(sampleAccountBuilder(UUID.randomUUID(), USER_A).name("visa").type(AccountType.SAVINGS).build());
+        repository.save(sampleAccountBuilder(UUID.randomUUID(), USER_B).name("VISA").build());
+
+        assertThat(repository.findByUserIdOrderByCreatedDesc(USER_A)).hasSize(2);
+        assertThat(repository.findByUserIdOrderByCreatedDesc(USER_B)).hasSize(1);
     }
 
     private Account sampleAccount(UUID id, UUID userId) {

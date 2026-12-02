@@ -117,7 +117,7 @@ class AccountServiceTest {
         given(authFacade.currentUser()).willReturn(new CurrentUser(userId, "user@example.com"));
 
         AccountRequest request =
-                new AccountRequest("Main", AccountType.CHECKING, "USD", null, null, null, null, null);
+                new AccountRequest("  Main ", AccountType.CHECKING, "USD", null, null, null, null, null);
 
         AccountResponse response = accountService.create(request);
 
@@ -126,7 +126,9 @@ class AccountServiceTest {
         assertThat(response.currency()).isEqualTo("USD");
         assertThat(response.currentBalance()).isEqualByComparingTo(BigDecimal.ZERO);
         assertThat(response.statementBalance()).isEqualByComparingTo(BigDecimal.ZERO);
-        verify(accountRepository).save(any(Account.class));
+        ArgumentCaptor<Account> captor = ArgumentCaptor.forClass(Account.class);
+        verify(accountRepository).save(captor.capture());
+        assertThat(captor.getValue().getName()).isEqualTo("Main");
     }
 
     @Test
@@ -174,7 +176,7 @@ class AccountServiceTest {
         given(accountRepository.findByIdAndUserId(accountId, userId)).willReturn(Optional.of(existing));
 
         AccountRequest request =
-                new AccountRequest("New", AccountType.SAVINGS, "EUR", null, null, null, null, null);
+                new AccountRequest(" New  ", AccountType.SAVINGS, "EUR", null, null, null, null, null);
 
         AccountResponse response = accountService.update(accountId, request);
 
@@ -189,6 +191,7 @@ class AccountServiceTest {
         verify(accountRepository).update(captor.capture());
         Account updated = captor.getValue();
         assertThat(updated.getId()).isEqualTo(accountId);
+        assertThat(updated.getName()).isEqualTo("New");
         assertThat(updated.getUserId()).isEqualTo(userId);
         assertThat(updated.getCreatedAt()).isEqualTo(existing.getCreatedAt());
         assertThat(updated.getCurrentBalance()).isEqualByComparingTo("50.00");

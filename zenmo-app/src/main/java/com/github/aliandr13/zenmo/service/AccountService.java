@@ -9,6 +9,7 @@ import com.github.aliandr13.zenmo.common.NotFoundException;
 import com.github.aliandr13.zenmo.repository.AccountRepository;
 import com.github.aliandr13.zenmo.security.AuthFacade;
 import com.github.aliandr13.zenmo.security.CurrentUser;
+import com.github.aliandr13.zenmo.utils.StringUtils;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
@@ -62,7 +63,8 @@ public class AccountService {
     }
 
     /**
-     * Creates a new account for the current user.
+     * Creates a new account for the current user. The name is trimmed before saving; a name and type the user already
+     * has (case-insensitive, enforced by the database) is rejected with a {@link ConflictException}.
      */
     @Transactional
     public AccountResponse create(AccountRequest request) {
@@ -72,7 +74,7 @@ public class AccountService {
         Account account = Account.builder()
                 .id(UUID.randomUUID())
                 .userId(user.userId())
-                .name(request.name())
+                .name(StringUtils.trimToEmpty(request.name()))
                 .type(request.type())
                 .currency(request.currency())
                 .creditLimit(request.creditLimit())
@@ -96,7 +98,8 @@ public class AccountService {
     }
 
     /**
-     * Updates an existing account for the current user.
+     * Updates an existing account for the current user. The name is trimmed and checked for duplicates like on
+     * {@link #create}.
      */
     @Transactional
     public AccountResponse update(UUID id, AccountRequest request) {
@@ -108,7 +111,7 @@ public class AccountService {
         Account merged = Account.builder()
                 .id(existing.getId())
                 .userId(existing.getUserId())
-                .name(request.name())
+                .name(StringUtils.trimToEmpty(request.name()))
                 .type(request.type())
                 .currency(request.currency())
                 .creditLimit(request.creditLimit())

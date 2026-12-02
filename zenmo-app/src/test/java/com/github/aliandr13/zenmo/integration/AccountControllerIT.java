@@ -181,6 +181,18 @@ class AccountControllerIT {
     }
 
     @Test
+    void nameDifferingOnlyInCaseOrSpacesIsADuplicate() {
+        String token = loginAndGetToken();
+        create(token, request("Visa", CHECKING));
+
+        assertThatThrownBy(() -> create(token, request("Visa ", CHECKING)))
+                .satisfies(AccountControllerIT::assertConflict);
+        assertThatThrownBy(() -> create(token, request("  vISA", CHECKING)))
+                .satisfies(AccountControllerIT::assertConflict);
+        assertThat(create(token, request(" Visa ", CASH)).name()).isEqualTo("Visa");
+    }
+
+    @Test
     void deleteIsIdempotent() {
         String token = loginAndGetToken();
         AccountResponse own = create(token, request("Main", CHECKING));
