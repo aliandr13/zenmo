@@ -145,16 +145,6 @@ class AccountJdbcRepositoryIT {
     }
 
     @Test
-    void existsByIdAndUserId() {
-        UUID accountId = UUID.randomUUID();
-        repository.save(sampleAccount(accountId, USER_A));
-
-        assertThat(repository.existsByIdAndUserId(accountId, USER_A)).isTrue();
-        assertThat(repository.existsByIdAndUserId(accountId, USER_B)).isFalse();
-        assertThat(repository.existsByIdAndUserId(UUID.randomUUID(), USER_A)).isFalse();
-    }
-
-    @Test
     void update_persistsChanges() {
         UUID accountId = UUID.randomUUID();
         Account saved = sampleAccountBuilder(accountId, USER_A)

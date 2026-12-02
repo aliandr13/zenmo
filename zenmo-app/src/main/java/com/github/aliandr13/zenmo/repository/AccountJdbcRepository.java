@@ -21,8 +21,7 @@ public class AccountJdbcRepository implements AccountRepository {
 
     private static final String GET_BY_USER_ID = "SELECT * FROM account WHERE user_id = ? ORDER BY created_at DESC";
     private static final String GET_BY_ID_AND_USER = "SELECT * FROM account WHERE id = ? AND user_id = ?";
-    private static final String COUNT_BY_ID_AND_USER_ID = "SELECT COUNT(id) FROM account WHERE id = ? AND user_id = ?";
-    private static final String DELETE_BY_ID = "DELETE FROM account WHERE id = ? AND user_id = ?";
+    private static final String DELETE_BY_ID_AND_USER_ID = "DELETE FROM account WHERE id = ? AND user_id = ?";
     private static final String INSERT =
             "INSERT INTO account (id, user_id, name, type, currency, credit_limit, current_balance, "
                     + "statement_balance, payment_due_day, closing_day, archived, created_at) "
@@ -45,12 +44,6 @@ public class AccountJdbcRepository implements AccountRepository {
     public Optional<Account> findByIdAndUserId(UUID id, UUID userId) {
         List<Account> list = jdbcTemplate.query(GET_BY_ID_AND_USER, ROW_MAPPER, id, userId);
         return list.isEmpty() ? Optional.empty() : Optional.of(list.getFirst());
-    }
-
-    @Override
-    public boolean existsByIdAndUserId(UUID id, UUID userId) {
-        Long count = jdbcTemplate.queryForObject(COUNT_BY_ID_AND_USER_ID, Long.class, id, userId);
-        return count != null && count > 0;
     }
 
     @Override
@@ -95,7 +88,7 @@ public class AccountJdbcRepository implements AccountRepository {
 
     @Override
     public int deleteByIdAndUserId(UUID id, UUID userId) {
-        return jdbcTemplate.update(DELETE_BY_ID, id, userId);
+        return jdbcTemplate.update(DELETE_BY_ID_AND_USER_ID, id, userId);
     }
 
     private static final RowMapper<Account> ROW_MAPPER = (rs, rowNum) -> Account.builder()

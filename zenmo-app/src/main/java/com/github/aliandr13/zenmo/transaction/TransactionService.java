@@ -48,7 +48,8 @@ public class TransactionService {
     }
 
     /**
-     * Returns a page of transactions for the current user, optionally filtered.
+     * Returns a page of transactions for the current user, optionally filtered. Filtering by an account that is
+     * missing or belongs to another user returns an empty page (the query is scoped by user), not 404.
      */
     @Transactional(readOnly = true)
     public Page<TransactionResponse> list(
@@ -58,9 +59,6 @@ public class TransactionService {
             Pageable pageable) {
         CurrentUser user = authFacade.currentUser();
         if (accountId.isPresent()) {
-            if (!accountRepository.existsByIdAndUserId(accountId.get(), user.userId())) {
-                throw new NotFoundException("Account not found");
-            }
             return transactionRepository
                     .findByUserIdAndAccountIdOrderByTransactionDateDescCreatedAtDesc(
                             user.userId(), accountId.get(), pageable)

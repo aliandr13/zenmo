@@ -22,11 +22,6 @@ public interface AccountRepository {
     Optional<Account> findByIdAndUserId(UUID id, UUID userId);
 
     /**
-     * Returns whether an account exists for the given id and user.
-     */
-    boolean existsByIdAndUserId(UUID id, UUID userId);
-
-    /**
      * Saves an account.
      *
      * @throws org.springframework.dao.DuplicateKeyException if the user already has an account with this name and type

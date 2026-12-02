@@ -347,6 +347,24 @@ class TransactionControllerIT {
     }
 
     @Test
+    void listFilteredByAnotherUsersAccountReturnsEmptyPage() {
+        String ownerToken = loginAndGetToken();
+        AccountResponse account = createAccount(ownerToken,
+                new AccountRequest("Checking", CHECKING, "USD", null, new BigDecimal("1000.00"), null, null, null));
+        createTransaction(ownerToken, account.id(), "-50.00", "USD", TransactionStatus.PENDING);
+        String otherToken = loginAndGetToken();
+
+        PageResponse page = IntegrationTestRestClient.create().get()
+                .uri(base() + "/api/transactions?accountId=" + account.id())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + otherToken)
+                .retrieve()
+                .body(PageResponse.class);
+
+        assertThat(page.totalElements()).isZero();
+        assertThat(page.content()).isEmpty();
+    }
+
+    @Test
     void deleteOfAnotherUsersTransactionReturns204AndKeepsIt() {
         String ownerToken = loginAndGetToken();
         AccountResponse account = createAccount(ownerToken,
