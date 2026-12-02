@@ -67,8 +67,9 @@ public class CategoryService {
     @Transactional
     public CategoryResponse create(CategoryRequest request) {
         CurrentUser user = authFacade.currentUser();
+        log.info("Category create requested: parent={}", request.parentId());
         String name = StringUtils.trimToEmpty(request.name());
-        validateParent(request.parentId(), null, user.userId());
+        validateParent("create", request.parentId(), null, user.userId());
         Category category = new Category(
                 UUID.randomUUID(),
                 user.userId(),
@@ -80,8 +81,9 @@ public class CategoryService {
         try {
             categoryRepository.save(category);
         } catch (DuplicateKeyException e) {
-            throw new ConflictException(DUPLICATE_NAME, e);
+            throw rejected("create", category.getId(), new ConflictException(DUPLICATE_NAME, e));
         }
+        log.info("Category created: id={}, parent={}", category.getId(), category.getParentId());
         return CategoryResponse.from(category);
     }
 
@@ -93,10 +95,11 @@ public class CategoryService {
     @Transactional
     public CategoryResponse update(UUID id, CategoryRequest request) {
         CurrentUser user = authFacade.currentUser();
+        log.info("Category update requested: id={}, parent={}", id, request.parentId());
         String name = StringUtils.trimToEmpty(request.name());
         Category existing = categoryRepository.findByIdAndUserId(id, user.userId())
-                .orElseThrow(() -> new NotFoundException("Category not found"));
-        validateParent(request.parentId(), id, user.userId());
+                .orElseThrow(() -> rejected("update", id, new NotFoundException("Category not found")));
+        validateParent("update", request.parentId(), id, user.userId());
         Category merged = Category.builder()
                 .id(existing.getId())
                 .userId(existing.getUserId())
@@ -108,8 +111,9 @@ public class CategoryService {
         try {
             categoryRepository.update(merged);
         } catch (DuplicateKeyException e) {
-            throw new ConflictException(DUPLICATE_NAME, e);
+            throw rejected("update", id, new ConflictException(DUPLICATE_NAME, e));
         }
+        log.info("Category updated: id={}, parent={} -> {}", id, existing.getParentId(), merged.getParentId());
         return CategoryResponse.from(merged);
     }
 
@@ -130,17 +134,23 @@ public class CategoryService {
 
     /**
      * Ensures the parent (if any) is not the category itself and is owned by the user. A missing parent and one owned
-     * by another user get the same message so category ids of other users are not disclosed.
+     * by another user get the same message so category ids of other users are not disclosed. Rejections are logged
+     * with the operation ({@code create}/{@code update}).
      */
-    private void validateParent(UUID parentId, UUID selfId, UUID userId) {
+    private void validateParent(String operation, UUID parentId, UUID selfId, UUID userId) {
         if (parentId == null) {
             return;
         }
         if (parentId.equals(selfId)) {
-            throw new IllegalArgumentException("Category cannot be its own parent");
+            throw rejected(operation, selfId, new IllegalArgumentException("Category cannot be its own parent"));
         }
         if (!categoryRepository.existsByIdAndUserId(parentId, userId)) {
-            throw new IllegalArgumentException("Parent category not found");
+            throw rejected(operation, selfId, new IllegalArgumentException("Parent category not found"));
         }
+    }
+
+    private static <E extends RuntimeException> E rejected(String operation, UUID id, E ex) {
+        log.warn("Category {} rejected: id={}: {}", operation, id, ex.getMessage());
+        return ex;
     }
 }

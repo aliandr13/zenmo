@@ -67,8 +67,8 @@ public class AccountService {
     @Transactional
     public AccountResponse create(AccountRequest request) {
         CurrentUser user = authFacade.currentUser();
-        CreditSchedule schedule = resolveCreditSchedule(
-                request.type(), request.paymentDueDay(), request.closingDay());
+        log.info("Account create requested: type={}, currency={}", request.type(), request.currency());
+        CreditSchedule schedule = creditSchedule("create", null, request);
         Account account = Account.builder()
                 .id(UUID.randomUUID())
                 .userId(user.userId())
@@ -88,8 +88,10 @@ public class AccountService {
         try {
             accountRepository.save(account);
         } catch (DuplicateKeyException e) {
-            throw new ConflictException(DUPLICATE_NAME, e);
+            throw rejected("create", account.getId(), new ConflictException(DUPLICATE_NAME, e));
         }
+        log.info("Account created: id={}, type={}, currency={}", account.getId(), account.getType(),
+                account.getCurrency());
         return AccountResponse.from(account);
     }
 
@@ -99,10 +101,10 @@ public class AccountService {
     @Transactional
     public AccountResponse update(UUID id, AccountRequest request) {
         CurrentUser user = authFacade.currentUser();
+        log.info("Account update requested: id={}, type={}, currency={}", id, request.type(), request.currency());
         Account existing = accountRepository.findByIdAndUserId(id, user.userId())
-                .orElseThrow(() -> new NotFoundException("Account not found"));
-        CreditSchedule schedule = resolveCreditSchedule(
-                request.type(), request.paymentDueDay(), request.closingDay());
+                .orElseThrow(() -> rejected("update", id, new NotFoundException("Account not found")));
+        CreditSchedule schedule = creditSchedule("update", id, request);
         Account merged = Account.builder()
                 .id(existing.getId())
                 .userId(existing.getUserId())
@@ -126,8 +128,10 @@ public class AccountService {
         try {
             accountRepository.update(merged);
         } catch (DuplicateKeyException e) {
-            throw new ConflictException(DUPLICATE_NAME, e);
+            throw rejected("update", id, new ConflictException(DUPLICATE_NAME, e));
         }
+        log.info("Account updated: id={}, type={} -> {}, currency={} -> {}", id, existing.getType(),
+                merged.getType(), existing.getCurrency(), merged.getCurrency());
         return AccountResponse.from(merged);
     }
 
@@ -145,6 +149,20 @@ public class AccountService {
     }
 
     private record CreditSchedule(Integer paymentDueDay, Integer closingDay) {
+    }
+
+    /** {@link #resolveCreditSchedule} for a request; an invalid schedule is logged as a rejection. */
+    private static CreditSchedule creditSchedule(String operation, UUID id, AccountRequest request) {
+        try {
+            return resolveCreditSchedule(request.type(), request.paymentDueDay(), request.closingDay());
+        } catch (IllegalArgumentException e) {
+            throw rejected(operation, id, e);
+        }
+    }
+
+    private static <E extends RuntimeException> E rejected(String operation, UUID id, E ex) {
+        log.warn("Account {} rejected: id={}: {}", operation, id, ex.getMessage());
+        return ex;
     }
 
     /**
