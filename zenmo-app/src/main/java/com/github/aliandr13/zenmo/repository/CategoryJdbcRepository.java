@@ -17,11 +17,8 @@ import org.springframework.stereotype.Repository;
 @RequiredArgsConstructor
 public class CategoryJdbcRepository implements CategoryRepository {
 
-    private static final String DELETE_BY_ID = "DELETE FROM category WHERE id = ?";
+    private static final String DELETE_BY_ID = "DELETE FROM category WHERE id = ? AND user_id = ?";
     private static final String INSERT = "INSERT INTO category (id, user_id, name, parent_id, color, created_at) VALUES (?, ?, ?, ?, ?, ?)";
-    private static final String COUNT_BY_USER_ID_AND_NAME = "SELECT COUNT(1) FROM category WHERE user_id = ? AND LOWER(name) = LOWER(?)";
-    private static final String COUNT_BY_USER_ID_AND_NAME_EXCLUDING_ID =
-            "SELECT COUNT(1) FROM category WHERE user_id = ? AND LOWER(name) = LOWER(?) AND id <> ?";
     private static final String UPDATE =
             "UPDATE category SET name = ?, parent_id = ?, color = ? WHERE id = ? AND user_id = ?";
     private static final String COUNT_BY_ID_AND_USER = "SELECT COUNT(id) FROM category WHERE id = ? AND user_id = ?";
@@ -48,18 +45,6 @@ public class CategoryJdbcRepository implements CategoryRepository {
     }
 
     @Override
-    public boolean existsByUserIdAndNameIgnoreCase(UUID userId, String name) {
-        Long count = jdbc.queryForObject(COUNT_BY_USER_ID_AND_NAME, Long.class, userId, name);
-        return count != null && count > 0;
-    }
-
-    @Override
-    public boolean existsByUserIdAndNameIgnoreCaseAndIdNot(UUID userId, String name, UUID excludeId) {
-        Long count = jdbc.queryForObject(COUNT_BY_USER_ID_AND_NAME_EXCLUDING_ID, Long.class, userId, name, excludeId);
-        return count != null && count > 0;
-    }
-
-    @Override
     public void save(Category category) {
         jdbc.update(INSERT,
                 category.getId(),
@@ -81,8 +66,8 @@ public class CategoryJdbcRepository implements CategoryRepository {
     }
 
     @Override
-    public void deleteById(UUID id) {
-        jdbc.update(DELETE_BY_ID, id);
+    public int deleteByIdAndUserId(UUID id, UUID userId) {
+        return jdbc.update(DELETE_BY_ID, id, userId);
     }
 
     private static final RowMapper<Category> ROW_MAPPER = (rs, rowNum) -> {

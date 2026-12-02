@@ -18,7 +18,6 @@ import org.springframework.stereotype.Repository;
 public class AppUserJdbcRepository implements AppUserRepository {
 
     private static final String GET_BY_EMAIL = "SELECT * FROM app_user WHERE email = ?";
-    private static final String COUNT_BY_EMAIL = "SELECT COUNT(*) FROM app_user WHERE email = ?";
     private static final String GET_BY_ID = "SELECT * FROM app_user WHERE id = ?";
     private static final String INSERT =
             "INSERT INTO app_user (id, email, password_hash, created_at) VALUES (?, ?, ?, ?)";
@@ -29,12 +28,6 @@ public class AppUserJdbcRepository implements AppUserRepository {
     public Optional<AppUser> findByEmail(String email) {
         List<AppUser> list = jdbc.query(GET_BY_EMAIL, ROW_MAPPER, email);
         return CollectionUtils.optionalFirst(list);
-    }
-
-    @Override
-    public boolean existsByEmail(String email) {
-        Long count = jdbc.queryForObject(COUNT_BY_EMAIL, Long.class, email);
-        return count != null && count > 0;
     }
 
     @Override

@@ -130,7 +130,9 @@ Base URL: `http://localhost:8080` (or your `server.port`).
 `Authorization: Bearer <accessToken>` (`/api/auth/me` also needs the token to identify the user). Every resource is scoped to the current user.
 
 A missing, invalid or expired access token returns **401** with a JSON error body (clients should refresh and retry);
-403 means authenticated but not allowed.
+403 means authenticated but not allowed. A duplicate (email, account name + type, category name) returns **409** with
+a `message` saying which. `DELETE` is idempotent: always **204**, also when the row is already gone or belongs to
+another user (it is then left untouched).
 
 Register, login and refresh return both tokens in the JSON body (native clients) **and** set the refresh token as a
 cookie: `zenmo_refresh; HttpOnly; SameSite=Strict; Path=/api/auth` (+ `Secure` outside dev), used by the web UI.
@@ -140,7 +142,7 @@ The refresh token rotates on every refresh; the previous one stops working.
 
 | Method | Path                 | Auth | Description                                                                                    |
 |--------|----------------------|------|------------------------------------------------------------------------------------------------|
-| `POST` | `/api/auth/register` | No   | Body: `{ "email", "password" }` (password 8–200 chars); returns `{ "accessToken", "refreshToken" }` |
+| `POST` | `/api/auth/register` | No   | Body: `{ "email", "password" }` (password 8–200 chars); returns `{ "accessToken", "refreshToken" }`. 409 if the email is taken |
 | `POST` | `/api/auth/login`    | No   | Same body/response                                                                             |
 | `POST` | `/api/auth/refresh`  | No   | Body `{ "refreshToken" }` or the `zenmo_refresh` cookie (body wins); returns new tokens + cookie. 401 if missing/invalid/expired/revoked |
 | `POST` | `/api/auth/logout`   | No   | Body `{ "refreshToken" }` or the cookie; revokes the token, clears the cookie; always 204        |
@@ -160,7 +162,7 @@ Request body:
 
 | Field              | Type    | Required | Notes                                          |
 |--------------------|---------|----------|------------------------------------------------|
-| `name`             | string  | Yes      | Max 200 chars; unique per user + type          |
+| `name`             | string  | Yes      | Max 200 chars; trimmed; unique per user + type, ignoring case (else `409`) |
 | `type`             | enum    | Yes      | `CHECKING`, `CASH`, `SAVINGS`, `CREDIT`        |
 | `currency`         | string  | Yes      | 3-letter code                                  |
 | `creditLimit`      | decimal | No       |                                                |
@@ -178,18 +180,21 @@ Response also includes `id`, `archived`, and `createdAt`.
 | `GET`    | `/api/categories`      | List current user's categories |
 | `GET`    | `/api/categories/{id}` | Get one category               |
 | `POST`   | `/api/categories`      | Create category                |
+| `PUT`    | `/api/categories/{id}` | Update category                |
 | `DELETE` | `/api/categories/{id}` | Delete category                |
 
-Request body: `name` (required, max 200, unique per user), `parentId` (optional, for nesting), `color` (optional,
-max 50). Deleting a category deletes its child categories; transactions that used it become uncategorized.
+Request body: `name` (required, max 200, trimmed, unique per user ignoring case, else `409`), `parentId` (optional, for nesting), `color` (optional,
+max 50). The parent must be one of the user's own categories and not the category itself (else `400`).
+Deleting a category deletes its child categories; transactions that used it become uncategorized.
 
 ### Transactions
 
 | Method   | Path                     | Description                                                                               |
 |----------|--------------------------|-------------------------------------------------------------------------------------------|
-| `GET`    | `/api/transactions`      | Paged list. Query: `accountId`, `fromDate`, `toDate` (ISO dates), `page` (default `0`), `size` (default `20`) |
+| `GET`    | `/api/transactions`      | Paged list. Query: `accountId`, `fromDate`, `toDate` (ISO dates), `page` (default `0`), `size` (default `20`). An unknown or other user's `accountId` gives an empty page |
 | `GET`    | `/api/transactions/{id}` | Get one transaction                                                                       |
 | `POST`   | `/api/transactions`      | Create transaction                                                                        |
+| `PUT`    | `/api/transactions/{id}` | Update transaction (e.g. mark a pending one posted)                                       |
 | `DELETE` | `/api/transactions/{id}` | Delete transaction                                                                        |
 
 Request body:
@@ -199,7 +204,7 @@ Request body:
 | `accountId`       | UUID    | Yes      |                         |
 | `categoryId`      | UUID    | No       |                         |
 | `transactionDate` | date    | Yes      | `YYYY-MM-DD`            |
-| `postDate`        | date    | No       | `YYYY-MM-DD`            |
+| `postDate`        | date    | `POSTED` | `YYYY-MM-DD`; required for `POSTED` and not before `transactionDate` (else `400`); ignored and stored as `null` for `PENDING` |
 | `amount`          | decimal | Yes      | Signed: negative = money out (purchase), positive = money in (income, refund) |
 | `currency`        | string  | Yes      | 3-letter code; must match the account's currency (else `400`) |
 | `description`     | string  | No       | Max 500 chars; blank is stored as `null` |
@@ -208,7 +213,9 @@ Request body:
 
 **Balance rules:** creating a `POSTED` transaction adds `amount` to the account's `currentBalance` (for every
 account type, so a credit card purchase makes its balance more negative). Deleting a `POSTED` transaction reverses
-it. `PENDING` transactions never change the balance. `statementBalance` is not touched.
+it. Updating a transaction reverses the old version (if it was `POSTED`) and applies the new one (if it is `POSTED`),
+which covers pending → posted, amount changes and moving to another account. `PENDING` transactions never change the
+balance. `statementBalance` is not touched.
 
 ### Actuator
 
@@ -228,20 +235,16 @@ zenmo-app/src/main/java/com/github/aliandr13/zenmo/
 ├── account/          # Account entity, AccountType, DTOs
 ├── auth/             # AuthService, refresh tokens (+ JDBC repository), DTOs
 ├── category/         # Category entity, DTOs
-├── transaction/      # Txn entity, TransactionStatus, TxnService, TxnJdbcRepository, DTOs
-├── controller/       # REST controllers: Auth, Account, Category, Txn
+├── transaction/      # Transaction entity, TransactionStatus, TransactionService, TransactionRepository (+ JDBC), DTOs
+├── controller/       # REST controllers: Auth, Account, Category, Transaction
 ├── repository/       # Account and Category repositories (interface + *JdbcRepository)
 ├── service/          # AccountService, CategoryService (business rules, user ownership)
 ├── security/         # JWT, SecurityConfig, JwtAuthenticationFilter, AuthFacade, @CurrentUser
 ├── user/             # AppUser + JDBC repository
-├── common/           # ApiError, ApiExceptionHandler, NotFoundException
-└── utils/            # Collection / String helpers
+├── common/           # ApiError, ApiExceptionHandler, NotFoundException, ConflictException
+└── utils/            # Collection / String / UUIDv7 helpers
 ```
 
 ## License
 
 Unset (see root `pom.xml`).
-
-## Workflow Test
-
-Temporary note added to verify the bot PR workflow. Safe to remove.

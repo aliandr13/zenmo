@@ -7,6 +7,7 @@ import com.github.aliandr13.zenmo.auth.RefreshTokenRepository;
 import com.github.aliandr13.zenmo.auth.dto.LoginRequest;
 import com.github.aliandr13.zenmo.auth.dto.RegisterRequest;
 import com.github.aliandr13.zenmo.auth.dto.TokensResponse;
+import com.github.aliandr13.zenmo.common.ConflictException;
 import com.github.aliandr13.zenmo.common.NotFoundException;
 import com.github.aliandr13.zenmo.security.JwtProperties;
 import com.github.aliandr13.zenmo.security.JwtService;
@@ -25,6 +26,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -34,6 +36,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -66,7 +69,6 @@ class AuthServiceTest {
     void registerCreatesUserAndIssuesTokensWhenEmailNotTaken() throws Exception {
         // GIVEN
         RegisterRequest request = new RegisterRequest("User@Example.com", "password123");
-        given(users.existsByEmail("user@example.com")).willReturn(false);
         given(passwordEncoder.encode("password123")).willReturn("encoded");
         given(jwtService.generateAccessToken(any(UUID.class), any(String.class))).willReturn("access-token");
         given(jwtProperties.refreshTtlSeconds()).willReturn(3600L);
@@ -107,13 +109,14 @@ class AuthServiceTest {
     @Test
     void registerThrowsWhenEmailAlreadyRegistered() {
         RegisterRequest request = new RegisterRequest("user@example.com", "password123");
-        given(users.existsByEmail("user@example.com")).willReturn(true);
+        given(passwordEncoder.encode("password123")).willReturn("encoded");
+        willThrow(new DuplicateKeyException("dup")).given(users).save(any(AppUser.class));
 
         assertThatThrownBy(() -> authService.register(request))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("Email already registered");
+                .isInstanceOf(ConflictException.class)
+                .hasMessage("Email already registered")
+                .hasCauseInstanceOf(DuplicateKeyException.class);
 
-        verify(users, never()).save(any());
         verifyNoInteractions(jwtService, refreshTokens);
     }
 

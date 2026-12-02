@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <configuration>
+    <!-- Level + current user (MDC key "userId", set by JwtAuthenticationFilter; "-" when not logged in) on every line.
+         Must be defined before defaults.xml, which builds CONSOLE/FILE_LOG_PATTERN from it. -->
+    <property name="LOG_LEVEL_PATTERN" value="%5p [user=%X{userId:--}]"/>
     <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
     <include resource="org/springframework/boot/logging/logback/console-appender.xml"/>
 

@@ -113,7 +113,15 @@ public class ApiExceptionHandler {
     }
 
     /**
-     * Handles unique constraint violations (e.g. two concurrent requests creating the same name). The database
+     * Handles a unique constraint violation that a service mapped to a user-facing message.
+     */
+    @ExceptionHandler(ConflictException.class)
+    public ResponseEntity<ApiError> handleConflict(ConflictException ex, HttpServletRequest request) {
+        return error(HttpStatus.CONFLICT, ex.getMessage(), request.getRequestURI(), null);
+    }
+
+    /**
+     * Fallback for unique constraint violations no service mapped to a specific message. The database
      * message is logged, not returned, so SQL and constraint names are not exposed.
      */
     @ExceptionHandler(DuplicateKeyException.class)

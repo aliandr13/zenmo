@@ -41,6 +41,7 @@ import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 @ExtendWith(MockitoExtension.class)
 class TransactionServiceTest {
@@ -81,7 +82,6 @@ class TransactionServiceTest {
                 TransactionStatus.PENDING,
                 Instant.now()
         );
-        given(accountRepository.existsByIdAndUserId(accountId, userId)).willReturn(true);
         given(transactionRepository.findByUserIdAndAccountIdOrderByTransactionDateDescCreatedAtDesc(
                 userId, accountId, pageable))
                 .willReturn(new PageImpl<>(List.of(txn)));
@@ -105,7 +105,7 @@ class TransactionServiceTest {
                 transactionService.list(Optional.empty(), Optional.empty(), Optional.empty(), pageable);
 
         assertThat(page.getTotalElements()).isZero();
-        verify(accountRepository, never()).existsByIdAndUserId(any(), any());
+        verifyNoInteractions(accountRepository);
     }
 
     @Test
@@ -142,17 +142,20 @@ class TransactionServiceTest {
     }
 
     @Test
-    void listThrowsWhenAccountDoesNotBelongToUser() {
+    void listByAccountQueriesScopedToUserWithoutAccountLookup() {
         UUID userId = UUID.randomUUID();
         UUID accountId = UUID.randomUUID();
         Pageable pageable = PageRequest.of(0, 10);
-        given(authFacade.currentUser()).willReturn(new CurrentUser(userId, "user@example.com"));
-        given(accountRepository.existsByIdAndUserId(accountId, userId)).willReturn(false);
+        givenUser(userId);
+        given(transactionRepository.findByUserIdAndAccountIdOrderByTransactionDateDescCreatedAtDesc(
+                userId, accountId, pageable))
+                .willReturn(new PageImpl<>(List.of()));
 
-        assertThatThrownBy(() -> transactionService.list(Optional.of(accountId), Optional.empty(),
-                Optional.empty(), pageable))
-                .isInstanceOf(NotFoundException.class)
-                .hasMessageContaining("Account not found");
+        Page<TransactionResponse> page =
+                transactionService.list(Optional.of(accountId), Optional.empty(), Optional.empty(), pageable);
+
+        assertThat(page.getTotalElements()).isZero();
+        verifyNoInteractions(accountRepository);
     }
 
     @Test
@@ -644,17 +647,16 @@ class TransactionServiceTest {
     }
 
     @Test
-    void deleteThrowsWhenRowDisappearsBeforeDelete() {
+    void deleteIsNoOpWhenRowDisappearsBeforeDelete() {
         UUID userId = UUID.randomUUID();
         UUID txnId = UUID.randomUUID();
         givenUser(userId);
         given(transactionRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.of(
                 txn(txnId, userId, UUID.randomUUID(), "-50.00", TransactionStatus.POSTED)));
-        given(transactionRepository.deleteById(txnId)).willReturn(0);
+        given(transactionRepository.deleteByIdAndUserId(txnId, userId)).willReturn(0);
 
-        assertThatThrownBy(() -> transactionService.delete(txnId))
-                .isInstanceOf(NotFoundException.class)
-                .hasMessageContaining("Transaction not found");
+        transactionService.delete(txnId);
+
         verify(accountRepository, never()).adjustBalance(any(), any(), any());
     }
 
@@ -666,11 +668,11 @@ class TransactionServiceTest {
         givenUser(userId);
         given(transactionRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.of(
                 txn(txnId, userId, accountId, "-50.00", TransactionStatus.POSTED)));
-        given(transactionRepository.deleteById(txnId)).willReturn(1);
+        given(transactionRepository.deleteByIdAndUserId(txnId, userId)).willReturn(1);
 
         transactionService.delete(txnId);
 
-        verify(transactionRepository).deleteById(eq(txnId));
+        verify(transactionRepository).deleteByIdAndUserId(eq(txnId), eq(userId));
         verify(accountRepository).adjustBalance(accountId, userId, new BigDecimal("50.00"));
     }
 
@@ -681,25 +683,24 @@ class TransactionServiceTest {
         givenUser(userId);
         given(transactionRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.of(
                 txn(txnId, userId, UUID.randomUUID(), "-50.00", TransactionStatus.PENDING)));
-        given(transactionRepository.deleteById(txnId)).willReturn(1);
+        given(transactionRepository.deleteByIdAndUserId(txnId, userId)).willReturn(1);
 
         transactionService.delete(txnId);
 
-        verify(transactionRepository).deleteById(eq(txnId));
+        verify(transactionRepository).deleteByIdAndUserId(eq(txnId), eq(userId));
         verify(accountRepository, never()).adjustBalance(any(), any(), any());
     }
 
     @Test
-    void deleteThrowsWhenTransactionNotFoundForUser() {
+    void deleteIsNoOpWhenTransactionNotFoundForUser() {
         UUID userId = UUID.randomUUID();
         UUID txnId = UUID.randomUUID();
         givenUser(userId);
         given(transactionRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.empty());
 
-        assertThatThrownBy(() -> transactionService.delete(txnId))
-                .isInstanceOf(NotFoundException.class)
-                .hasMessageContaining("Transaction not found");
-        verify(transactionRepository, never()).deleteById(any());
+        transactionService.delete(txnId);
+
+        verify(transactionRepository, never()).deleteByIdAndUserId(any(), any());
         verify(accountRepository, never()).adjustBalance(any(), any(), any());
     }
 

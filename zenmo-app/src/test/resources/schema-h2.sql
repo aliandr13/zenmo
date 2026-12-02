@@ -30,7 +30,9 @@ CREATE TABLE account
         (type <> 'CREDIT' AND closing_day IS NULL)
             OR (type = 'CREDIT' AND closing_day IS NOT NULL AND closing_day >= 1 AND closing_day <= 31)
         ),
-    CONSTRAINT account_unique_name_type_per_user UNIQUE (user_id, name, type)
+    -- H2 cannot index LOWER(name); Postgres (V3) uses a unique index on (user_id, LOWER(name), type) instead.
+    name_lower        VARCHAR(255) GENERATED ALWAYS AS (LOWER(name)),
+    CONSTRAINT account_unique_lower_name_type_per_user UNIQUE (user_id, name_lower, type)
 );
 
 CREATE TABLE category

@@ -3,6 +3,7 @@ package com.github.aliandr13.zenmo.service;
 import com.github.aliandr13.zenmo.category.Category;
 import com.github.aliandr13.zenmo.category.dto.CategoryRequest;
 import com.github.aliandr13.zenmo.category.dto.CategoryResponse;
+import com.github.aliandr13.zenmo.common.ConflictException;
 import com.github.aliandr13.zenmo.common.NotFoundException;
 import com.github.aliandr13.zenmo.repository.CategoryRepository;
 import com.github.aliandr13.zenmo.security.AuthFacade;
@@ -11,14 +12,19 @@ import com.github.aliandr13.zenmo.utils.StringUtils;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Application service for category operations.
  */
+@Slf4j
 @Service
 public class CategoryService {
+
+    private static final String DUPLICATE_NAME = "Category with this name already exists";
 
     private final CategoryRepository categoryRepository;
     private final AuthFacade authFacade;
@@ -55,16 +61,15 @@ public class CategoryService {
     }
 
     /**
-     * Creates a new category for the current user. The name is trimmed before the uniqueness check and save.
+     * Creates a new category for the current user. The name is trimmed before saving; a name the user already has
+     * (case-insensitive, enforced by the database) is rejected with a {@link ConflictException}.
      */
     @Transactional
     public CategoryResponse create(CategoryRequest request) {
         CurrentUser user = authFacade.currentUser();
+        log.info("Category create requested: parent={}", request.parentId());
         String name = StringUtils.trimToEmpty(request.name());
-        validateParent(request.parentId(), null, user.userId());
-        if (categoryRepository.existsByUserIdAndNameIgnoreCase(user.userId(), name)) {
-            throw new IllegalArgumentException("Category with this name already exists");
-        }
+        validateParent("create", request.parentId(), null, user.userId());
         Category category = new Category(
                 UUID.randomUUID(),
                 user.userId(),
@@ -73,24 +78,28 @@ public class CategoryService {
                 request.color(),
                 Instant.now()
         );
-        categoryRepository.save(category);
+        try {
+            categoryRepository.save(category);
+        } catch (DuplicateKeyException e) {
+            throw rejected("create", null, new ConflictException(DUPLICATE_NAME, e));
+        }
+        log.info("Category created: id={}, parent={}", category.getId(), category.getParentId());
         return CategoryResponse.from(category);
     }
 
     /**
-     * Updates name, parent and color of a category owned by the current user. The name is trimmed before the
-     * uniqueness check and save. Full replace: a {@code null} parent or color in the request clears the stored value.
+     * Updates name, parent and color of a category owned by the current user. The name is trimmed before saving; a
+     * name another category of the user has (case-insensitive) is rejected with a {@link ConflictException}. Full
+     * replace: a {@code null} parent or color in the request clears the stored value.
      */
     @Transactional
     public CategoryResponse update(UUID id, CategoryRequest request) {
         CurrentUser user = authFacade.currentUser();
+        log.info("Category update requested: id={}, parent={}", id, request.parentId());
         String name = StringUtils.trimToEmpty(request.name());
         Category existing = categoryRepository.findByIdAndUserId(id, user.userId())
-                .orElseThrow(() -> new NotFoundException("Category not found"));
-        validateParent(request.parentId(), id, user.userId());
-        if (categoryRepository.existsByUserIdAndNameIgnoreCaseAndIdNot(user.userId(), name, id)) {
-            throw new IllegalArgumentException("Category with this name already exists");
-        }
+                .orElseThrow(() -> rejected("update", id, new NotFoundException("Category not found")));
+        validateParent("update", request.parentId(), id, user.userId());
         Category merged = Category.builder()
                 .id(existing.getId())
                 .userId(existing.getUserId())
@@ -99,36 +108,49 @@ public class CategoryService {
                 .color(request.color())
                 .createdAt(existing.getCreatedAt())
                 .build();
-        categoryRepository.update(merged);
+        try {
+            categoryRepository.update(merged);
+        } catch (DuplicateKeyException e) {
+            throw rejected("update", id, new ConflictException(DUPLICATE_NAME, e));
+        }
+        log.info("Category updated: id={}, parent={} -> {}", id, existing.getParentId(), merged.getParentId());
         return CategoryResponse.from(merged);
     }
 
     /**
      * Deletes a category by id for the current user. Its subcategories (at any depth) are deleted too by the
-     * {@code ON DELETE CASCADE} on {@code category.parent_id}; their transactions become uncategorized.
+     * {@code ON DELETE CASCADE} on {@code category.parent_id}; their transactions become uncategorized. Idempotent: a
+     * missing category (or one of another user) is a no-op, not an error.
      */
     @Transactional
     public void delete(UUID id) {
         CurrentUser user = authFacade.currentUser();
-        if (!categoryRepository.existsByIdAndUserId(id, user.userId())) {
-            throw new NotFoundException("Category not found");
-        }
-        categoryRepository.deleteById(id);
+        log.info("Category delete requested: id={}", id);
+        int deleted = categoryRepository.deleteByIdAndUserId(id, user.userId());
+        // deleted = 0: missing or another user's category (idempotent no-op). Subcategories are deleted by cascade
+        // and not counted.
+        log.info("Category delete done: id={}, deleted={}", id, deleted);
     }
 
     /**
      * Ensures the parent (if any) is not the category itself and is owned by the user. A missing parent and one owned
-     * by another user get the same message so category ids of other users are not disclosed.
+     * by another user get the same message so category ids of other users are not disclosed. Rejections are logged
+     * with the operation ({@code create}/{@code update}).
      */
-    private void validateParent(UUID parentId, UUID selfId, UUID userId) {
+    private void validateParent(String operation, UUID parentId, UUID selfId, UUID userId) {
         if (parentId == null) {
             return;
         }
         if (parentId.equals(selfId)) {
-            throw new IllegalArgumentException("Category cannot be its own parent");
+            throw rejected(operation, selfId, new IllegalArgumentException("Category cannot be its own parent"));
         }
         if (!categoryRepository.existsByIdAndUserId(parentId, userId)) {
-            throw new IllegalArgumentException("Parent category not found");
+            throw rejected(operation, selfId, new IllegalArgumentException("Parent category not found"));
         }
+    }
+
+    private static <E extends RuntimeException> E rejected(String operation, UUID id, E ex) {
+        log.warn("Category {} rejected: id={}: {}", operation, id, ex.getMessage());
+        return ex;
     }
 }

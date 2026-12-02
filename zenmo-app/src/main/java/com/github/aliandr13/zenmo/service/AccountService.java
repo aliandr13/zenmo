@@ -4,22 +4,29 @@ import com.github.aliandr13.zenmo.account.Account;
 import com.github.aliandr13.zenmo.account.AccountType;
 import com.github.aliandr13.zenmo.account.dto.AccountRequest;
 import com.github.aliandr13.zenmo.account.dto.AccountResponse;
+import com.github.aliandr13.zenmo.common.ConflictException;
 import com.github.aliandr13.zenmo.common.NotFoundException;
 import com.github.aliandr13.zenmo.repository.AccountRepository;
 import com.github.aliandr13.zenmo.security.AuthFacade;
 import com.github.aliandr13.zenmo.security.CurrentUser;
+import com.github.aliandr13.zenmo.utils.StringUtils;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Application service for account operations.
  */
+@Slf4j
 @Service
 public class AccountService {
+
+    private static final String DUPLICATE_NAME = "Account with this name and type already exists";
 
     private final AccountRepository accountRepository;
     private final AuthFacade authFacade;
@@ -56,17 +63,18 @@ public class AccountService {
     }
 
     /**
-     * Creates a new account for the current user.
+     * Creates a new account for the current user. The name is trimmed before saving; a name and type the user already
+     * has (case-insensitive, enforced by the database) is rejected with a {@link ConflictException}.
      */
     @Transactional
     public AccountResponse create(AccountRequest request) {
         CurrentUser user = authFacade.currentUser();
-        CreditSchedule schedule = resolveCreditSchedule(
-                request.type(), request.paymentDueDay(), request.closingDay());
+        log.info("Account create requested: type={}, currency={}", request.type(), request.currency());
+        CreditSchedule schedule = creditSchedule("create", null, request);
         Account account = Account.builder()
                 .id(UUID.randomUUID())
                 .userId(user.userId())
-                .name(request.name())
+                .name(StringUtils.trimToEmpty(request.name()))
                 .type(request.type())
                 .currency(request.currency())
                 .creditLimit(request.creditLimit())
@@ -79,24 +87,31 @@ public class AccountService {
                 .archived(false)
                 .createdAt(Instant.now())
                 .build();
-        accountRepository.save(account);
+        try {
+            accountRepository.save(account);
+        } catch (DuplicateKeyException e) {
+            throw rejected("create", null, new ConflictException(DUPLICATE_NAME, e));
+        }
+        log.info("Account created: id={}, type={}, currency={}", account.getId(), account.getType(),
+                account.getCurrency());
         return AccountResponse.from(account);
     }
 
     /**
-     * Updates an existing account for the current user.
+     * Updates an existing account for the current user. The name is trimmed and checked for duplicates like on
+     * {@link #create}.
      */
     @Transactional
     public AccountResponse update(UUID id, AccountRequest request) {
         CurrentUser user = authFacade.currentUser();
+        log.info("Account update requested: id={}, type={}, currency={}", id, request.type(), request.currency());
         Account existing = accountRepository.findByIdAndUserId(id, user.userId())
-                .orElseThrow(() -> new NotFoundException("Account not found"));
-        CreditSchedule schedule = resolveCreditSchedule(
-                request.type(), request.paymentDueDay(), request.closingDay());
+                .orElseThrow(() -> rejected("update", id, new NotFoundException("Account not found")));
+        CreditSchedule schedule = creditSchedule("update", id, request);
         Account merged = Account.builder()
                 .id(existing.getId())
                 .userId(existing.getUserId())
-                .name(request.name())
+                .name(StringUtils.trimToEmpty(request.name()))
                 .type(request.type())
                 .currency(request.currency())
                 .creditLimit(request.creditLimit())
@@ -113,23 +128,44 @@ public class AccountService {
                 .archived(existing.isArchived())
                 .createdAt(existing.getCreatedAt())
                 .build();
-        accountRepository.update(merged);
+        try {
+            accountRepository.update(merged);
+        } catch (DuplicateKeyException e) {
+            throw rejected("update", id, new ConflictException(DUPLICATE_NAME, e));
+        }
+        log.info("Account updated: id={}, type={} -> {}, currency={} -> {}", id, existing.getType(),
+                merged.getType(), existing.getCurrency(), merged.getCurrency());
         return AccountResponse.from(merged);
     }
 
     /**
-     * Deletes an account by id for the current user.
+     * Deletes an account by id for the current user. Idempotent: a missing account (or one of another user) is a
+     * no-op, not an error.
      */
     @Transactional
     public void delete(UUID id) {
         CurrentUser user = authFacade.currentUser();
-        if (!accountRepository.existsByIdAndUserId(id, user.userId())) {
-            throw new NotFoundException("Account not found for current user");
-        }
-        accountRepository.deleteById(id);
+        log.info("Account delete requested: id={}", id);
+        int deleted = accountRepository.deleteByIdAndUserId(id, user.userId());
+        // deleted = 0: missing or another user's account (idempotent no-op).
+        log.info("Account delete done: id={}, deleted={}", id, deleted);
     }
 
     private record CreditSchedule(Integer paymentDueDay, Integer closingDay) {
+    }
+
+    /** {@link #resolveCreditSchedule} for a request; an invalid schedule is logged as a rejection. */
+    private static CreditSchedule creditSchedule(String operation, UUID id, AccountRequest request) {
+        try {
+            return resolveCreditSchedule(request.type(), request.paymentDueDay(), request.closingDay());
+        } catch (IllegalArgumentException e) {
+            throw rejected(operation, id, e);
+        }
+    }
+
+    private static <E extends RuntimeException> E rejected(String operation, UUID id, E ex) {
+        log.warn("Account {} rejected: id={}: {}", operation, id, ex.getMessage());
+        return ex;
     }
 
     /**

@@ -48,7 +48,8 @@ public class TransactionService {
     }
 
     /**
-     * Returns a page of transactions for the current user, optionally filtered.
+     * Returns a page of transactions for the current user, optionally filtered. Filtering by an account that is
+     * missing or belongs to another user returns an empty page (the query is scoped by user), not 404.
      */
     @Transactional(readOnly = true)
     public Page<TransactionResponse> list(
@@ -58,9 +59,6 @@ public class TransactionService {
             Pageable pageable) {
         CurrentUser user = authFacade.currentUser();
         if (accountId.isPresent()) {
-            if (!accountRepository.existsByIdAndUserId(accountId.get(), user.userId())) {
-                throw new NotFoundException("Account not found");
-            }
             return transactionRepository
                     .findByUserIdAndAccountIdOrderByTransactionDateDescCreatedAtDesc(
                             user.userId(), accountId.get(), pageable)
@@ -98,12 +96,13 @@ public class TransactionService {
     @Transactional
     public TransactionResponse create(TransactionRequest request) {
         CurrentUser user = authFacade.currentUser();
+        log.info("Transaction create requested: account={}, status={}", request.accountId(), request.status());
         validate("create", null, request, user);
         Transaction txn = toTransaction(UuidUtils.uuidV7(), user.userId(), request, Instant.now());
         transactionRepository.save(txn);
         applyBalance(txn, txn.getAmount());
-        log.info("Transaction created: id={}, user={}, account={}, status={}, postDate={}, balanceAdjusted={}",
-                txn.getId(), user.userId(), txn.getAccountId(), txn.getStatus(), txn.getPostDate(),
+        log.info("Transaction created: id={}, account={}, status={}, postDate={}, balanceAdjusted={}",
+                txn.getId(), txn.getAccountId(), txn.getStatus(), txn.getPostDate(),
                 txn.getStatus() == TransactionStatus.POSTED);
         return TransactionResponse.from(txn);
     }
@@ -121,24 +120,27 @@ public class TransactionService {
     @Transactional
     public TransactionResponse update(UUID id, TransactionRequest request) {
         CurrentUser user = authFacade.currentUser();
+        log.info("Transaction update requested: id={}, account={}, status={}",
+                id, request.accountId(), request.status());
         Transaction existing = transactionRepository
                 .findByIdAndUserIdForUpdate(id, user.userId())
-                .orElseThrow(() -> rejected("update", id, user, new NotFoundException("Transaction not found")));
+                .orElseThrow(() -> rejected("update", id, new NotFoundException("Transaction not found")));
         validate("update", id, request, user);
         Transaction updated = toTransaction(id, user.userId(), request, existing.getCreatedAt());
         if (transactionRepository.update(updated) == 0) {
-            throw rejected("update", id, user, new NotFoundException("Transaction not found"));
+            throw rejected("update", id, new NotFoundException("Transaction not found"));
         }
         applyBalance(existing, existing.getAmount().negate());
         applyBalance(updated, updated.getAmount());
-        log.info("Transaction updated: id={}, user={}, account={} -> {}, status={} -> {}, postDate={} -> {}",
-                id, user.userId(), existing.getAccountId(), updated.getAccountId(),
+        log.info("Transaction updated: id={}, account={} -> {}, status={} -> {}, postDate={} -> {}",
+                id, existing.getAccountId(), updated.getAccountId(),
                 existing.getStatus(), updated.getStatus(), existing.getPostDate(), updated.getPostDate());
         return TransactionResponse.from(updated);
     }
 
     /**
-     * Deletes a transaction by id for the current user.
+     * Deletes a transaction by id for the current user. Idempotent: a missing transaction (or one of another user)
+     * is a no-op, not an error.
      *
      * <p>Deleting a {@link TransactionStatus#POSTED} transaction reverses its effect on the account balance. The row
      * is locked while it is read, so two concurrent deletes cannot both reverse it.
@@ -146,13 +148,20 @@ public class TransactionService {
     @Transactional
     public void delete(UUID id) {
         CurrentUser user = authFacade.currentUser();
-        Transaction txn = transactionRepository
-                .findByIdAndUserIdForUpdate(id, user.userId())
-                .orElseThrow(() -> new NotFoundException("Transaction not found"));
-        if (transactionRepository.deleteById(id) == 0) {
-            throw new NotFoundException("Transaction not found");
+        log.info("Transaction delete requested: id={}", id);
+        Optional<Transaction> found = transactionRepository.findByIdAndUserIdForUpdate(id, user.userId());
+        if (found.isEmpty()) {
+            log.info("Transaction delete no-op (not found for user): id={}", id);
+            return;
+        }
+        Transaction txn = found.get();
+        if (transactionRepository.deleteByIdAndUserId(id, user.userId()) == 0) {
+            log.info("Transaction delete no-op (row gone before delete): id={}", id);
+            return;
         }
         applyBalance(txn, txn.getAmount().negate());
+        // status=POSTED means the balance was reversed.
+        log.info("Transaction deleted: id={}, account={}, status={}", id, txn.getAccountId(), txn.getStatus());
     }
 
     /**
@@ -163,29 +172,29 @@ public class TransactionService {
     private void validate(String operation, UUID txnId, TransactionRequest request, CurrentUser user) {
         Account account = accountRepository
                 .findByIdAndUserId(request.accountId(), user.userId())
-                .orElseThrow(() -> rejected(operation, txnId, user, new NotFoundException("Account not found")));
+                .orElseThrow(() -> rejected(operation, txnId, new NotFoundException("Account not found")));
         if (!account.getCurrency().equalsIgnoreCase(request.currency())) {
-            throw rejected(operation, txnId, user, new IllegalArgumentException(
+            throw rejected(operation, txnId, new IllegalArgumentException(
                     "Transaction currency " + request.currency()
                             + " does not match account currency " + account.getCurrency()));
         }
         if (request.categoryId() != null
                 && !categoryRepository.existsByIdAndUserId(request.categoryId(), user.userId())) {
-            throw rejected(operation, txnId, user, new NotFoundException("Category not found"));
+            throw rejected(operation, txnId, new NotFoundException("Category not found"));
         }
         if (request.status() == TransactionStatus.POSTED && request.postDate() == null) {
-            throw rejected(operation, txnId, user,
+            throw rejected(operation, txnId,
                     new IllegalArgumentException("Posted date is required when status is POSTED"));
         }
         // Only checked for POSTED: a PENDING request's postDate is discarded (see toTransaction), so it can't be wrong.
         if (request.status() == TransactionStatus.POSTED && request.postDate().isBefore(request.transactionDate())) {
-            throw rejected(operation, txnId, user,
+            throw rejected(operation, txnId,
                     new IllegalArgumentException("Posted date cannot be before the transaction date"));
         }
     }
 
-    private static <E extends RuntimeException> E rejected(String operation, UUID txnId, CurrentUser user, E ex) {
-        log.warn("Transaction {} rejected: id={}, user={}: {}", operation, txnId, user.userId(), ex.getMessage());
+    private static <E extends RuntimeException> E rejected(String operation, UUID txnId, E ex) {
+        log.warn("Transaction {} rejected: id={}: {}", operation, txnId, ex.getMessage());
         return ex;
     }
 
