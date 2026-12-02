@@ -20,8 +20,9 @@ CREATE TABLE account
     CONSTRAINT account_closing_day_check CHECK (
         (type <> 'CREDIT' AND closing_day IS NULL)
             OR (type = 'CREDIT' AND closing_day IS NOT NULL AND closing_day >= 1 AND closing_day <= 31)
-        ),
-    CONSTRAINT account_unique_name_type_per_user UNIQUE (user_id, name, type)
+        )
 );
 
 CREATE INDEX account_user_id_idx ON account (user_id);
+-- Account names are unique per user and type, ignoring case (AccountService trims names before saving).
+CREATE UNIQUE INDEX account_unique_lower_name_type_per_user ON account (user_id, LOWER(name), type);
