@@ -9,9 +9,11 @@ import com.github.aliandr13.zenmo.common.NotFoundException;
 import com.github.aliandr13.zenmo.repository.AccountRepository;
 import com.github.aliandr13.zenmo.security.AuthFacade;
 import com.github.aliandr13.zenmo.security.CurrentUser;
+import com.github.aliandr13.zenmo.transaction.TransactionRepository;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -37,6 +39,9 @@ class AccountServiceTest {
 
     @Mock
     private AccountRepository accountRepository;
+
+    @Mock
+    private TransactionRepository transactionRepository;
 
     @Mock
     private AuthFacade authFacade;
@@ -69,6 +74,38 @@ class AccountServiceTest {
 
         assertThat(result).hasSize(1);
         assertThat(result.getFirst().id()).isEqualTo(account.getId());
+        assertThat(result.getFirst().pendingTotal()).isEqualByComparingTo(BigDecimal.ZERO);
+    }
+
+    @Test
+    void listAddsPendingTotalsPerAccount() {
+        UUID userId = UUID.randomUUID();
+        given(authFacade.currentUser()).willReturn(new CurrentUser(userId, "user@example.com"));
+        Account withPending = account(userId, "Card");
+        Account withoutPending = account(userId, "Cash");
+        given(accountRepository.findByUserIdOrderByCreatedDesc(userId))
+                .willReturn(List.of(withPending, withoutPending));
+        given(transactionRepository.sumPendingByAccountForUserId(userId))
+                .willReturn(Map.of(withPending.getId(), new BigDecimal("-85.20")));
+
+        List<AccountResponse> result = accountService.list();
+
+        assertThat(result.get(0).pendingTotal()).isEqualByComparingTo("-85.20");
+        assertThat(result.get(1).pendingTotal()).isEqualByComparingTo(BigDecimal.ZERO);
+    }
+
+    private static Account account(UUID userId, String name) {
+        return Account.builder()
+                .id(UUID.randomUUID())
+                .userId(userId)
+                .name(name)
+                .type(AccountType.CHECKING)
+                .currency("USD")
+                .currentBalance(BigDecimal.ZERO)
+                .statementBalance(BigDecimal.ZERO)
+                .archived(false)
+                .createdAt(Instant.now())
+                .build();
     }
 
     @Test
@@ -92,11 +129,14 @@ class AccountServiceTest {
                 .createdAt(Instant.now())
                 .build();
         given(accountRepository.findByIdAndUserId(accountId, userId)).willReturn(Optional.of(account));
+        given(transactionRepository.sumPendingByUserIdAndAccountId(userId, accountId))
+                .willReturn(new BigDecimal("-12.50"));
 
         AccountResponse response = accountService.get(accountId);
 
         assertThat(response.id()).isEqualTo(accountId);
         assertThat(response.name()).isEqualTo("Main");
+        assertThat(response.pendingTotal()).isEqualByComparingTo("-12.50");
     }
 
     @Test
@@ -126,6 +166,7 @@ class AccountServiceTest {
         assertThat(response.currency()).isEqualTo("USD");
         assertThat(response.currentBalance()).isEqualByComparingTo(BigDecimal.ZERO);
         assertThat(response.statementBalance()).isEqualByComparingTo(BigDecimal.ZERO);
+        assertThat(response.pendingTotal()).isEqualByComparingTo(BigDecimal.ZERO);
         ArgumentCaptor<Account> captor = ArgumentCaptor.forClass(Account.class);
         verify(accountRepository).save(captor.capture());
         assertThat(captor.getValue().getName()).isEqualTo("Main");
@@ -175,12 +216,15 @@ class AccountServiceTest {
                 .build();
         given(accountRepository.findByIdAndUserIdForUpdate(accountId, userId)).willReturn(Optional.of(existing));
         given(accountRepository.update(any(Account.class))).willReturn(1);
+        given(transactionRepository.sumPendingByUserIdAndAccountId(userId, accountId))
+                .willReturn(new BigDecimal("-7.00"));
 
         AccountRequest request =
                 new AccountRequest(" New  ", AccountType.SAVINGS, "EUR", null, null, null, null, null);
 
         AccountResponse response = accountService.update(accountId, request);
 
+        assertThat(response.pendingTotal()).isEqualByComparingTo("-7.00");
         assertThat(response.name()).isEqualTo("New");
         assertThat(response.type()).isEqualTo(AccountType.SAVINGS);
         assertThat(response.currency()).isEqualTo("EUR");

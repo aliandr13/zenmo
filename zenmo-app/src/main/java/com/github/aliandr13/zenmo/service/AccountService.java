@@ -9,10 +9,12 @@ import com.github.aliandr13.zenmo.common.NotFoundException;
 import com.github.aliandr13.zenmo.repository.AccountRepository;
 import com.github.aliandr13.zenmo.security.AuthFacade;
 import com.github.aliandr13.zenmo.security.CurrentUser;
+import com.github.aliandr13.zenmo.transaction.TransactionRepository;
 import com.github.aliandr13.zenmo.utils.StringUtils;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
@@ -29,13 +31,16 @@ public class AccountService {
     private static final String DUPLICATE_NAME = "Account with this name and type already exists";
 
     private final AccountRepository accountRepository;
+    private final TransactionRepository transactionRepository;
     private final AuthFacade authFacade;
 
     /**
      * Constructor.
      */
-    public AccountService(AccountRepository accountRepository, AuthFacade authFacade) {
+    public AccountService(AccountRepository accountRepository, TransactionRepository transactionRepository,
+                          AuthFacade authFacade) {
         this.accountRepository = accountRepository;
+        this.transactionRepository = transactionRepository;
         this.authFacade = authFacade;
     }
 
@@ -45,9 +50,10 @@ public class AccountService {
     @Transactional(readOnly = true)
     public List<AccountResponse> list() {
         CurrentUser user = authFacade.currentUser();
+        Map<UUID, BigDecimal> pending = transactionRepository.sumPendingByAccountForUserId(user.userId());
         return accountRepository.findByUserIdOrderByCreatedDesc(user.userId())
                 .stream()
-                .map(AccountResponse::from)
+                .map(a -> AccountResponse.from(a, pending.getOrDefault(a.getId(), BigDecimal.ZERO)))
                 .toList();
     }
 
@@ -59,7 +65,7 @@ public class AccountService {
         CurrentUser user = authFacade.currentUser();
         Account account = accountRepository.findByIdAndUserId(id, user.userId())
                 .orElseThrow(() -> new NotFoundException("Account not found"));
-        return AccountResponse.from(account);
+        return AccountResponse.from(account, pendingTotal(user, id));
     }
 
     /**
@@ -94,7 +100,8 @@ public class AccountService {
         }
         log.info("Account created: id={}, type={}, currency={}", account.getId(), account.getType(),
                 account.getCurrency());
-        return AccountResponse.from(account);
+        // A new account has no transactions yet.
+        return AccountResponse.from(account, BigDecimal.ZERO);
     }
 
     /**
@@ -142,7 +149,7 @@ public class AccountService {
         }
         log.info("Account updated: id={}, type={} -> {}, currency={} -> {}", id, existing.getType(),
                 merged.getType(), existing.getCurrency(), merged.getCurrency());
-        return AccountResponse.from(merged);
+        return AccountResponse.from(merged, pendingTotal(user, id));
     }
 
     /**
@@ -156,6 +163,10 @@ public class AccountService {
         int deleted = accountRepository.deleteByIdAndUserId(id, user.userId());
         // deleted = 0: missing or another user's account (idempotent no-op).
         log.info("Account delete done: id={}, deleted={}", id, deleted);
+    }
+
+    private BigDecimal pendingTotal(CurrentUser user, UUID accountId) {
+        return transactionRepository.sumPendingByUserIdAndAccountId(user.userId(), accountId);
     }
 
     private record CreditSchedule(Integer paymentDueDay, Integer closingDay) {

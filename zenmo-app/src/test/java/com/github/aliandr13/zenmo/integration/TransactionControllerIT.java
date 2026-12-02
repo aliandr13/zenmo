@@ -29,10 +29,12 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
+import static com.github.aliandr13.zenmo.account.AccountType.CASH;
 import static com.github.aliandr13.zenmo.account.AccountType.CHECKING;
 import static com.github.aliandr13.zenmo.account.AccountType.CREDIT;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class TransactionControllerIT {
@@ -180,6 +182,41 @@ class TransactionControllerIT {
 
         deleteTransaction(token, pending.id());
         assertThat(getAccount(token, account.id()).currentBalance()).isEqualByComparingTo("1000.00");
+    }
+
+    @Test
+    void pendingTotalSumsPendingTransactionsOnlyAndDropsWhenPosted() {
+        String token = loginAndGetToken();
+        AccountResponse account = createAccount(token,
+                new AccountRequest("Checking", CHECKING, "USD", null, new BigDecimal("1000.00"), null, null, null));
+        AccountResponse other = createAccount(token,
+                new AccountRequest("Cash", CASH, "USD", null, null, null, null, null));
+        assertThat(account.pendingTotal()).isEqualByComparingTo("0");
+
+        TransactionResponse pending =
+                createTransaction(token, account.id(), "-50.00", "USD", TransactionStatus.PENDING);
+        createTransaction(token, account.id(), "-30.25", "USD", TransactionStatus.PENDING);
+        createTransaction(token, account.id(), "-99.00", "USD", TransactionStatus.POSTED);
+        createTransaction(token, other.id(), "-5.00", "USD", TransactionStatus.PENDING);
+
+        assertThat(getAccount(token, account.id()).pendingTotal()).isEqualByComparingTo("-80.25");
+        List<AccountResponse> list = IntegrationTestRestClient.create().get()
+                .uri(base() + "/api/accounts")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .retrieve()
+                .body(new ParameterizedTypeReference<List<AccountResponse>>() {
+                });
+        assertThat(list).extracting(AccountResponse::id, a -> a.pendingTotal().stripTrailingZeros())
+                .containsExactlyInAnyOrder(
+                        tuple(account.id(), new BigDecimal("-80.25")),
+                        tuple(other.id(), new BigDecimal("-5")));
+
+        updateTransaction(token, pending.id(), new TransactionRequest(
+                account.id(), null, pending.transactionDate(), LocalDate.now(), new BigDecimal("-50.00"), "USD",
+                null, null, TransactionStatus.POSTED));
+        AccountResponse after = getAccount(token, account.id());
+        assertThat(after.pendingTotal()).isEqualByComparingTo("-30.25");
+        assertThat(after.currentBalance()).isEqualByComparingTo("851.00");
     }
 
     @Test

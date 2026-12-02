@@ -1,6 +1,8 @@
 package com.github.aliandr13.zenmo.transaction;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.domain.Page;
@@ -27,6 +29,17 @@ public interface TransactionRepository {
      */
     Page<Transaction> findByUserIdAndTransactionDateBetweenOrderByTransactionDateDescCreatedAtDesc(
             UUID userId, LocalDate from, LocalDate to, Pageable pageable);
+
+    /**
+     * Returns the sum of the PENDING transactions of one account of the user; 0 when there are none.
+     */
+    BigDecimal sumPendingByUserIdAndAccountId(UUID userId, UUID accountId);
+
+    /**
+     * Returns the sum of the PENDING transactions per account of the user. Accounts without pending transactions
+     * are not in the map.
+     */
+    Map<UUID, BigDecimal> sumPendingByAccountForUserId(UUID userId);
 
     /**
      * Finds a transaction by id and owner user.

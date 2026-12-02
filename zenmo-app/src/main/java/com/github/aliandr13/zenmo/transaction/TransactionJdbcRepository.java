@@ -1,8 +1,11 @@
 package com.github.aliandr13.zenmo.transaction;
 
+import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.LocalDate;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -33,6 +36,11 @@ public class TransactionJdbcRepository implements TransactionRepository {
             "SELECT * FROM transactions WHERE user_id = ? AND account_id = ? ORDER BY transaction_date DESC, created_at DESC LIMIT ? OFFSET ?";
     private static final String COUNT_BY_USER_AND_ACCOUNT =
             "SELECT COUNT(1) FROM transactions WHERE user_id = ? AND account_id = ?";
+    private static final String SUM_PENDING_BY_USER_AND_ACCOUNT =
+            "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE user_id = ? AND account_id = ? AND status = ?";
+    private static final String SUM_PENDING_BY_USER_GROUP_BY_ACCOUNT =
+            "SELECT account_id, SUM(amount) AS total FROM transactions WHERE user_id = ? AND status = ? "
+                    + "GROUP BY account_id";
     private static final String INSERT =
             "INSERT INTO transactions (id, user_id, account_id, category_id, transaction_date, post_date, amount, currency, description, merchant, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
     private static final String UPDATE =
@@ -56,6 +64,23 @@ public class TransactionJdbcRepository implements TransactionRepository {
     public Page<Transaction> findByUserIdAndTransactionDateBetweenOrderByTransactionDateDescCreatedAtDesc(
             UUID userId, LocalDate from, LocalDate to, Pageable pageable) {
         return paged(GET_BY_USER_AND_DATE, COUNT_BY_USER_AND_DATE, pageable, userId, from, to);
+    }
+
+    @Override
+    public BigDecimal sumPendingByUserIdAndAccountId(UUID userId, UUID accountId) {
+        return jdbcTemplate.queryForObject(SUM_PENDING_BY_USER_AND_ACCOUNT, BigDecimal.class,
+                userId, accountId, TransactionStatus.PENDING.name());
+    }
+
+    @Override
+    public Map<UUID, BigDecimal> sumPendingByAccountForUserId(UUID userId) {
+        Map<UUID, BigDecimal> totals = new HashMap<>();
+        jdbcTemplate.query(SUM_PENDING_BY_USER_GROUP_BY_ACCOUNT,
+                rs -> {
+                    totals.put(rs.getObject("account_id", UUID.class), rs.getBigDecimal("total"));
+                },
+                userId, TransactionStatus.PENDING.name());
+        return totals;
     }
 
     @Override
