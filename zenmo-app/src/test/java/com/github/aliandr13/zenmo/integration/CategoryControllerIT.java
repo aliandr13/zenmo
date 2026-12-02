@@ -65,6 +65,21 @@ class CategoryControllerIT {
                 .body(CategoryResponse.class);
     }
 
+    private int delete(String token, UUID id) {
+        return client.delete()
+                .uri(base() + "/api/categories/" + id)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .retrieve()
+                .toBodilessEntity()
+                .getStatusCode()
+                .value();
+    }
+
+    private static void assertConflict(Throwable e, String message) {
+        assertThat(e).isInstanceOf(HttpClientErrorException.Conflict.class);
+        assertThat(((HttpClientErrorException) e).getResponseBodyAsString()).contains(message);
+    }
+
     private CategoryResponse get(String token, UUID id) {
         return client.get()
                 .uri(base() + "/api/categories/" + id)
@@ -95,7 +110,42 @@ class CategoryControllerIT {
         assertThat(get(token, created.id()).name()).isEqualTo("Food");
 
         assertThatThrownBy(() -> create(token, new CategoryRequest("food ", null, null)))
-                .isInstanceOf(HttpClientErrorException.BadRequest.class);
+                .satisfies(e -> assertConflict(e, "Category with this name already exists"));
+    }
+
+    @Test
+    void updateRejectsNameOfAnotherCategoryButAllowsCaseChangeOfOwnName() {
+        String token = loginAndGetToken();
+        create(token, new CategoryRequest("Food", null, null));
+        CategoryResponse travel = create(token, new CategoryRequest("Travel", null, null));
+
+        assertThatThrownBy(() -> update(token, travel.id(), new CategoryRequest("FOOD", null, null)))
+                .satisfies(e -> assertConflict(e, "Category with this name already exists"));
+        assertThat(get(token, travel.id()).name()).isEqualTo("Travel");
+
+        assertThat(update(token, travel.id(), new CategoryRequest("TRAVEL", null, null)).name()).isEqualTo("TRAVEL");
+    }
+
+    @Test
+    void deleteIsIdempotent() {
+        String token = loginAndGetToken();
+        CategoryResponse own = create(token, new CategoryRequest("Food", null, null));
+
+        assertThat(delete(token, own.id())).isEqualTo(204);
+        assertThat(delete(token, own.id())).isEqualTo(204);
+        assertThat(delete(token, UUID.randomUUID())).isEqualTo(204);
+        assertThatThrownBy(() -> get(token, own.id())).isInstanceOf(HttpClientErrorException.NotFound.class);
+    }
+
+    @Test
+    void deleteOfAnotherUsersCategoryReturns204AndKeepsIt() {
+        String ownerToken = loginAndGetToken();
+        CategoryResponse foreign = create(ownerToken, new CategoryRequest("Food", null, null));
+        String otherToken = loginAndGetToken();
+
+        assertThat(delete(otherToken, foreign.id())).isEqualTo(204);
+
+        assertThat(get(ownerToken, foreign.id()).name()).isEqualTo("Food");
     }
 
     @Test

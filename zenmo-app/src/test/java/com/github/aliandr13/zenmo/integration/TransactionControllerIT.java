@@ -347,6 +347,26 @@ class TransactionControllerIT {
     }
 
     @Test
+    void deleteOfAnotherUsersTransactionReturns204AndKeepsIt() {
+        String ownerToken = loginAndGetToken();
+        AccountResponse account = createAccount(ownerToken,
+                new AccountRequest("Checking", CHECKING, "USD", null, new BigDecimal("1000.00"), null, null, null));
+        TransactionResponse posted =
+                createTransaction(ownerToken, account.id(), "-50.00", "USD", TransactionStatus.POSTED);
+        String otherToken = loginAndGetToken();
+
+        deleteTransaction(otherToken, posted.id());
+
+        TransactionResponse stillThere = IntegrationTestRestClient.create().get()
+                .uri(base() + "/api/transactions/" + posted.id())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken)
+                .retrieve()
+                .body(TransactionResponse.class);
+        assertThat(stillThere.id()).isEqualTo(posted.id());
+        assertThat(getAccount(ownerToken, account.id()).currentBalance()).isEqualByComparingTo("950.00");
+    }
+
+    @Test
     void concurrentDeletesReverseBalanceOnce() throws Exception {
         String token = loginAndGetToken();
         AccountResponse account = createAccount(token,
@@ -356,7 +376,8 @@ class TransactionControllerIT {
 
         int succeeded = runConcurrently(8, () -> deleteTransaction(token, posted.id()));
 
-        assertThat(succeeded).isEqualTo(1);
+        // DELETE is idempotent: every call gets 204, but only one reverses the balance.
+        assertThat(succeeded).isEqualTo(8);
         assertThat(getAccount(token, account.id()).currentBalance()).isEqualByComparingTo("1000.00");
     }
 

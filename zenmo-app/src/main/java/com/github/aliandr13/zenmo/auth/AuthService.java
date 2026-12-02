@@ -3,6 +3,7 @@ package com.github.aliandr13.zenmo.auth;
 import com.github.aliandr13.zenmo.auth.dto.LoginRequest;
 import com.github.aliandr13.zenmo.auth.dto.RegisterRequest;
 import com.github.aliandr13.zenmo.auth.dto.TokensResponse;
+import com.github.aliandr13.zenmo.common.ConflictException;
 import com.github.aliandr13.zenmo.common.NotFoundException;
 import com.github.aliandr13.zenmo.security.JwtProperties;
 import com.github.aliandr13.zenmo.security.JwtService;
@@ -17,6 +18,7 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -44,13 +46,13 @@ public class AuthService {
      */
     @Transactional
     public TokensResponse register(RegisterRequest request) {
-        if (users.existsByEmail(StringUtils.normalize(request.email()))) {
-            throw new IllegalArgumentException("Email already registered");
-        }
-
         AppUser user = new AppUser(UUID.randomUUID(), StringUtils.normalize(request.email()),
                 passwordEncoder.encode(request.password()), Instant.now());
-        users.save(user);
+        try {
+            users.save(user);
+        } catch (DuplicateKeyException e) {
+            throw new ConflictException("Email already registered", e);
+        }
 
         return issueTokens(user);
     }

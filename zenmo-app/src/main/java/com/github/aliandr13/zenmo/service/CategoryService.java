@@ -3,6 +3,7 @@ package com.github.aliandr13.zenmo.service;
 import com.github.aliandr13.zenmo.category.Category;
 import com.github.aliandr13.zenmo.category.dto.CategoryRequest;
 import com.github.aliandr13.zenmo.category.dto.CategoryResponse;
+import com.github.aliandr13.zenmo.common.ConflictException;
 import com.github.aliandr13.zenmo.common.NotFoundException;
 import com.github.aliandr13.zenmo.repository.CategoryRepository;
 import com.github.aliandr13.zenmo.security.AuthFacade;
@@ -11,6 +12,7 @@ import com.github.aliandr13.zenmo.utils.StringUtils;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -19,6 +21,8 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 public class CategoryService {
+
+    private static final String DUPLICATE_NAME = "Category with this name already exists";
 
     private final CategoryRepository categoryRepository;
     private final AuthFacade authFacade;
@@ -55,16 +59,14 @@ public class CategoryService {
     }
 
     /**
-     * Creates a new category for the current user. The name is trimmed before the uniqueness check and save.
+     * Creates a new category for the current user. The name is trimmed before saving; a name the user already has
+     * (case-insensitive, enforced by the database) is rejected with a {@link ConflictException}.
      */
     @Transactional
     public CategoryResponse create(CategoryRequest request) {
         CurrentUser user = authFacade.currentUser();
         String name = StringUtils.trimToEmpty(request.name());
         validateParent(request.parentId(), null, user.userId());
-        if (categoryRepository.existsByUserIdAndNameIgnoreCase(user.userId(), name)) {
-            throw new IllegalArgumentException("Category with this name already exists");
-        }
         Category category = new Category(
                 UUID.randomUUID(),
                 user.userId(),
@@ -73,13 +75,18 @@ public class CategoryService {
                 request.color(),
                 Instant.now()
         );
-        categoryRepository.save(category);
+        try {
+            categoryRepository.save(category);
+        } catch (DuplicateKeyException e) {
+            throw new ConflictException(DUPLICATE_NAME, e);
+        }
         return CategoryResponse.from(category);
     }
 
     /**
-     * Updates name, parent and color of a category owned by the current user. The name is trimmed before the
-     * uniqueness check and save. Full replace: a {@code null} parent or color in the request clears the stored value.
+     * Updates name, parent and color of a category owned by the current user. The name is trimmed before saving; a
+     * name another category of the user has (case-insensitive) is rejected with a {@link ConflictException}. Full
+     * replace: a {@code null} parent or color in the request clears the stored value.
      */
     @Transactional
     public CategoryResponse update(UUID id, CategoryRequest request) {
@@ -88,9 +95,6 @@ public class CategoryService {
         Category existing = categoryRepository.findByIdAndUserId(id, user.userId())
                 .orElseThrow(() -> new NotFoundException("Category not found"));
         validateParent(request.parentId(), id, user.userId());
-        if (categoryRepository.existsByUserIdAndNameIgnoreCaseAndIdNot(user.userId(), name, id)) {
-            throw new IllegalArgumentException("Category with this name already exists");
-        }
         Category merged = Category.builder()
                 .id(existing.getId())
                 .userId(existing.getUserId())
@@ -99,21 +103,23 @@ public class CategoryService {
                 .color(request.color())
                 .createdAt(existing.getCreatedAt())
                 .build();
-        categoryRepository.update(merged);
+        try {
+            categoryRepository.update(merged);
+        } catch (DuplicateKeyException e) {
+            throw new ConflictException(DUPLICATE_NAME, e);
+        }
         return CategoryResponse.from(merged);
     }
 
     /**
      * Deletes a category by id for the current user. Its subcategories (at any depth) are deleted too by the
-     * {@code ON DELETE CASCADE} on {@code category.parent_id}; their transactions become uncategorized.
+     * {@code ON DELETE CASCADE} on {@code category.parent_id}; their transactions become uncategorized. Idempotent: a
+     * missing category (or one of another user) is a no-op, not an error.
      */
     @Transactional
     public void delete(UUID id) {
         CurrentUser user = authFacade.currentUser();
-        if (!categoryRepository.existsByIdAndUserId(id, user.userId())) {
-            throw new NotFoundException("Category not found");
-        }
-        categoryRepository.deleteById(id);
+        categoryRepository.deleteByIdAndUserId(id, user.userId());
     }
 
     /**

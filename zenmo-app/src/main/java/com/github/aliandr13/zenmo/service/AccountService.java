@@ -4,6 +4,7 @@ import com.github.aliandr13.zenmo.account.Account;
 import com.github.aliandr13.zenmo.account.AccountType;
 import com.github.aliandr13.zenmo.account.dto.AccountRequest;
 import com.github.aliandr13.zenmo.account.dto.AccountResponse;
+import com.github.aliandr13.zenmo.common.ConflictException;
 import com.github.aliandr13.zenmo.common.NotFoundException;
 import com.github.aliandr13.zenmo.repository.AccountRepository;
 import com.github.aliandr13.zenmo.security.AuthFacade;
@@ -12,6 +13,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -20,6 +22,8 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 public class AccountService {
+
+    private static final String DUPLICATE_NAME = "Account with this name and type already exists";
 
     private final AccountRepository accountRepository;
     private final AuthFacade authFacade;
@@ -79,7 +83,11 @@ public class AccountService {
                 .archived(false)
                 .createdAt(Instant.now())
                 .build();
-        accountRepository.save(account);
+        try {
+            accountRepository.save(account);
+        } catch (DuplicateKeyException e) {
+            throw new ConflictException(DUPLICATE_NAME, e);
+        }
         return AccountResponse.from(account);
     }
 
@@ -113,20 +121,22 @@ public class AccountService {
                 .archived(existing.isArchived())
                 .createdAt(existing.getCreatedAt())
                 .build();
-        accountRepository.update(merged);
+        try {
+            accountRepository.update(merged);
+        } catch (DuplicateKeyException e) {
+            throw new ConflictException(DUPLICATE_NAME, e);
+        }
         return AccountResponse.from(merged);
     }
 
     /**
-     * Deletes an account by id for the current user.
+     * Deletes an account by id for the current user. Idempotent: a missing account (or one of another user) is a
+     * no-op, not an error.
      */
     @Transactional
     public void delete(UUID id) {
         CurrentUser user = authFacade.currentUser();
-        if (!accountRepository.existsByIdAndUserId(id, user.userId())) {
-            throw new NotFoundException("Account not found for current user");
-        }
-        accountRepository.deleteById(id);
+        accountRepository.deleteByIdAndUserId(id, user.userId());
     }
 
     private record CreditSchedule(Integer paymentDueDay, Integer closingDay) {

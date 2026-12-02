@@ -14,17 +14,14 @@ public interface AppUserRepository {
     Optional<AppUser> findByEmail(String email);
 
     /**
-     * Returns whether a user exists with the given email (case-insensitive).
-     */
-    boolean existsByEmail(String email);
-
-    /**
      * Finds a user by id.
      */
     Optional<AppUser> findById(UUID id);
 
     /**
      * Saves a user.
+     *
+     * @throws org.springframework.dao.DuplicateKeyException if the email is already registered
      */
     void save(AppUser user);
 }

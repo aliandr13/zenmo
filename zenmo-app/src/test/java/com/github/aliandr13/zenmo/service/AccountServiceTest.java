@@ -4,6 +4,7 @@ import com.github.aliandr13.zenmo.account.Account;
 import com.github.aliandr13.zenmo.account.AccountType;
 import com.github.aliandr13.zenmo.account.dto.AccountRequest;
 import com.github.aliandr13.zenmo.account.dto.AccountResponse;
+import com.github.aliandr13.zenmo.common.ConflictException;
 import com.github.aliandr13.zenmo.common.NotFoundException;
 import com.github.aliandr13.zenmo.repository.AccountRepository;
 import com.github.aliandr13.zenmo.security.AuthFacade;
@@ -21,11 +22,13 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DuplicateKeyException;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 
@@ -250,29 +253,58 @@ class AccountServiceTest {
     }
 
     @Test
-    void deleteDeletesWhenAccountExistsForUser() {
+    void deleteDeletesScopedToCurrentUser() {
         UUID userId = UUID.randomUUID();
         UUID accountId = UUID.randomUUID();
         given(authFacade.currentUser()).willReturn(new CurrentUser(userId, "user@example.com"));
-        given(accountRepository.existsByIdAndUserId(accountId, userId)).willReturn(true);
+        given(accountRepository.deleteByIdAndUserId(accountId, userId)).willReturn(1);
 
         accountService.delete(accountId);
 
-        verify(accountRepository).deleteById(eq(accountId));
+        verify(accountRepository).deleteByIdAndUserId(eq(accountId), eq(userId));
+        verifyNoMoreInteractions(accountRepository);
     }
 
     @Test
-    void deleteThrowsWhenAccountNotFoundForUser() {
+    void deleteIsNoOpWhenAccountNotFoundForUser() {
         UUID userId = UUID.randomUUID();
         UUID accountId = UUID.randomUUID();
         given(authFacade.currentUser()).willReturn(new CurrentUser(userId, "user@example.com"));
-        given(accountRepository.existsByIdAndUserId(accountId, userId)).willReturn(false);
+        given(accountRepository.deleteByIdAndUserId(accountId, userId)).willReturn(0);
 
-        assertThatThrownBy(() -> accountService.delete(accountId))
-                .isInstanceOf(NotFoundException.class)
-                .hasMessageContaining("Account not found");
+        accountService.delete(accountId);
 
+        verify(accountRepository).deleteByIdAndUserId(eq(accountId), eq(userId));
         verifyNoMoreInteractions(accountRepository);
+    }
+
+    @Test
+    void createThrowsConflictWhenNameAndTypeTaken() {
+        UUID userId = UUID.randomUUID();
+        given(authFacade.currentUser()).willReturn(new CurrentUser(userId, "user@example.com"));
+        willThrow(new DuplicateKeyException("dup")).given(accountRepository).save(any(Account.class));
+
+        assertThatThrownBy(() -> accountService.create(
+                new AccountRequest("Main", AccountType.CHECKING, "USD", null, null, null, null, null)))
+                .isInstanceOf(ConflictException.class)
+                .hasMessage("Account with this name and type already exists")
+                .hasCauseInstanceOf(DuplicateKeyException.class);
+    }
+
+    @Test
+    void updateThrowsConflictWhenNameAndTypeTaken() {
+        UUID userId = UUID.randomUUID();
+        UUID accountId = UUID.randomUUID();
+        given(authFacade.currentUser()).willReturn(new CurrentUser(userId, "user@example.com"));
+        given(accountRepository.findByIdAndUserId(accountId, userId)).willReturn(Optional.of(Account.builder()
+                .id(accountId).userId(userId).name("Old").type(AccountType.CHECKING).currency("USD")
+                .currentBalance(BigDecimal.ZERO).statementBalance(BigDecimal.ZERO).createdAt(Instant.now()).build()));
+        willThrow(new DuplicateKeyException("dup")).given(accountRepository).update(any(Account.class));
+
+        assertThatThrownBy(() -> accountService.update(accountId,
+                new AccountRequest("Main", AccountType.CHECKING, "USD", null, null, null, null, null)))
+                .isInstanceOf(ConflictException.class)
+                .hasMessage("Account with this name and type already exists");
     }
 
     @Test

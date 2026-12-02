@@ -75,6 +75,29 @@ class AuthControllerIT {
     }
 
     @Test
+    void registerWithTakenEmailReturns409() {
+        RestClient client = IntegrationTestRestClient.create();
+        String email = "dup-" + UUID.randomUUID() + "@example.com";
+        client.post()
+                .uri("http://localhost:" + port + "/api/auth/register")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(new RegisterRequest(email, "password123"))
+                .retrieve()
+                .toBodilessEntity();
+
+        assertThatThrownBy(() -> client.post()
+                .uri("http://localhost:" + port + "/api/auth/register")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(new RegisterRequest(email.toUpperCase(), "password456"))
+                .retrieve()
+                .toBodilessEntity())
+                .isInstanceOfSatisfying(RestClientResponseException.class, e -> {
+                    assertThat(e.getStatusCode().value()).isEqualTo(409);
+                    assertThat(e.getResponseBodyAsString()).contains("Email already registered");
+                });
+    }
+
+    @Test
     void loginWithoutRegistrationReturns401InvalidCredentials() {
         assertLoginReturns401InvalidCredentials(new LoginRequest("notregistered@example.com", "password123"));
     }

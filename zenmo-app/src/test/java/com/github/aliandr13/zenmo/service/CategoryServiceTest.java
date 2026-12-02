@@ -3,6 +3,7 @@ package com.github.aliandr13.zenmo.service;
 import com.github.aliandr13.zenmo.category.Category;
 import com.github.aliandr13.zenmo.category.dto.CategoryRequest;
 import com.github.aliandr13.zenmo.category.dto.CategoryResponse;
+import com.github.aliandr13.zenmo.common.ConflictException;
 import com.github.aliandr13.zenmo.common.NotFoundException;
 import com.github.aliandr13.zenmo.repository.CategoryRepository;
 import com.github.aliandr13.zenmo.security.AuthFacade;
@@ -16,12 +17,14 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DuplicateKeyException;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
-import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.BDDMockito.willThrow;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import org.mockito.ArgumentCaptor;
@@ -83,8 +86,6 @@ class CategoryServiceTest {
     void createPersistsCategoryWhenNameNotExistsForUser() {
         UUID userId = UUID.randomUUID();
         given(authFacade.currentUser()).willReturn(new CurrentUser(userId, "user@example.com"));
-        given(categoryRepository.existsByUserIdAndNameIgnoreCase(userId, "Food")).willReturn(false);
-
         CategoryRequest request = new CategoryRequest("Food", null, "#ffffff");
 
         CategoryResponse response = categoryService.create(request);
@@ -98,8 +99,6 @@ class CategoryServiceTest {
     void createTrimsName() {
         UUID userId = UUID.randomUUID();
         given(authFacade.currentUser()).willReturn(new CurrentUser(userId, "user@example.com"));
-        given(categoryRepository.existsByUserIdAndNameIgnoreCase(userId, "Food")).willReturn(false);
-
         CategoryResponse response = categoryService.create(new CategoryRequest("  Food  ", null, null));
 
         ArgumentCaptor<Category> captor = ArgumentCaptor.forClass(Category.class);
@@ -114,7 +113,6 @@ class CategoryServiceTest {
         UUID parentId = UUID.randomUUID();
         given(authFacade.currentUser()).willReturn(new CurrentUser(userId, "user@example.com"));
         given(categoryRepository.existsByIdAndUserId(parentId, userId)).willReturn(true);
-        given(categoryRepository.existsByUserIdAndNameIgnoreCase(userId, "Groceries")).willReturn(false);
 
         CategoryResponse response = categoryService.create(new CategoryRequest("Groceries", parentId, null));
 
@@ -141,13 +139,14 @@ class CategoryServiceTest {
     void createThrowsWhenNameAlreadyExistsForUser() {
         UUID userId = UUID.randomUUID();
         given(authFacade.currentUser()).willReturn(new CurrentUser(userId, "user@example.com"));
-        given(categoryRepository.existsByUserIdAndNameIgnoreCase(userId, "Food")).willReturn(true);
+        willThrow(new DuplicateKeyException("dup")).given(categoryRepository).save(any(Category.class));
 
         CategoryRequest request = new CategoryRequest("Food", null, "#ffffff");
 
         assertThatThrownBy(() -> categoryService.create(request))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("already exists");
+                .isInstanceOf(ConflictException.class)
+                .hasMessage("Category with this name already exists")
+                .hasCauseInstanceOf(DuplicateKeyException.class);
     }
 
     @Test
@@ -160,8 +159,6 @@ class CategoryServiceTest {
         given(categoryRepository.findByIdAndUserId(categoryId, userId)).willReturn(
                 Optional.of(new Category(categoryId, userId, "Food", null, "#ffffff", created)));
         given(categoryRepository.existsByIdAndUserId(parentId, userId)).willReturn(true);
-        given(categoryRepository.existsByUserIdAndNameIgnoreCaseAndIdNot(userId, "Groceries", categoryId))
-                .willReturn(false);
 
         CategoryResponse response = categoryService.update(
                 categoryId, new CategoryRequest("Groceries", parentId, "#00aa00"));
@@ -186,8 +183,6 @@ class CategoryServiceTest {
         given(authFacade.currentUser()).willReturn(new CurrentUser(userId, "user@example.com"));
         given(categoryRepository.findByIdAndUserId(categoryId, userId)).willReturn(
                 Optional.of(new Category(categoryId, userId, "Food", null, null, Instant.now())));
-        given(categoryRepository.existsByUserIdAndNameIgnoreCaseAndIdNot(userId, "Groceries", categoryId))
-                .willReturn(false);
 
         CategoryResponse response = categoryService.update(categoryId, new CategoryRequest(" Groceries\t", null, null));
 
@@ -217,13 +212,12 @@ class CategoryServiceTest {
         given(authFacade.currentUser()).willReturn(new CurrentUser(userId, "user@example.com"));
         given(categoryRepository.findByIdAndUserId(categoryId, userId)).willReturn(
                 Optional.of(new Category(categoryId, userId, "Food", null, null, Instant.now())));
-        given(categoryRepository.existsByUserIdAndNameIgnoreCaseAndIdNot(userId, "Travel", categoryId))
-                .willReturn(true);
+        willThrow(new DuplicateKeyException("dup")).given(categoryRepository).update(any(Category.class));
 
         assertThatThrownBy(() -> categoryService.update(categoryId, new CategoryRequest("Travel", null, null)))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("already exists");
-        verify(categoryRepository, never()).update(any(Category.class));
+                .isInstanceOf(ConflictException.class)
+                .hasMessage("Category with this name already exists")
+                .hasCauseInstanceOf(DuplicateKeyException.class);
     }
 
     @Test
@@ -237,7 +231,6 @@ class CategoryServiceTest {
         assertThatThrownBy(() -> categoryService.update(categoryId, new CategoryRequest("Food", categoryId, null)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("own parent");
-        verify(categoryRepository, never()).existsByUserIdAndNameIgnoreCaseAndIdNot(any(), anyString(), any());
         verify(categoryRepository, never()).update(any(Category.class));
     }
 
@@ -254,32 +247,33 @@ class CategoryServiceTest {
         assertThatThrownBy(() -> categoryService.update(categoryId, new CategoryRequest("Food", parentId, null)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("Parent category not found");
-        verify(categoryRepository, never()).existsByUserIdAndNameIgnoreCaseAndIdNot(any(), anyString(), any());
         verify(categoryRepository, never()).update(any(Category.class));
     }
 
     @Test
-    void deleteDeletesWhenCategoryExistsForUser() {
+    void deleteDeletesScopedToCurrentUser() {
         UUID userId = UUID.randomUUID();
         UUID categoryId = UUID.randomUUID();
         given(authFacade.currentUser()).willReturn(new CurrentUser(userId, "user@example.com"));
-        given(categoryRepository.existsByIdAndUserId(categoryId, userId)).willReturn(true);
+        given(categoryRepository.deleteByIdAndUserId(categoryId, userId)).willReturn(1);
 
         categoryService.delete(categoryId);
 
-        verify(categoryRepository).deleteById(eq(categoryId));
+        verify(categoryRepository).deleteByIdAndUserId(eq(categoryId), eq(userId));
+        verifyNoMoreInteractions(categoryRepository);
     }
 
     @Test
-    void deleteThrowsWhenCategoryNotFoundForUser() {
+    void deleteIsNoOpWhenCategoryNotFoundForUser() {
         UUID userId = UUID.randomUUID();
         UUID categoryId = UUID.randomUUID();
         given(authFacade.currentUser()).willReturn(new CurrentUser(userId, "user@example.com"));
-        given(categoryRepository.existsByIdAndUserId(categoryId, userId)).willReturn(false);
+        given(categoryRepository.deleteByIdAndUserId(categoryId, userId)).willReturn(0);
 
-        assertThatThrownBy(() -> categoryService.delete(categoryId))
-                .isInstanceOf(NotFoundException.class)
-                .hasMessageContaining("Category not found");
+        categoryService.delete(categoryId);
+
+        verify(categoryRepository).deleteByIdAndUserId(eq(categoryId), eq(userId));
+        verifyNoMoreInteractions(categoryRepository);
     }
 }
 

@@ -138,7 +138,8 @@ public class TransactionService {
     }
 
     /**
-     * Deletes a transaction by id for the current user.
+     * Deletes a transaction by id for the current user. Idempotent: a missing transaction (or one of another user)
+     * is a no-op, not an error.
      *
      * <p>Deleting a {@link TransactionStatus#POSTED} transaction reverses its effect on the account balance. The row
      * is locked while it is read, so two concurrent deletes cannot both reverse it.
@@ -146,11 +147,13 @@ public class TransactionService {
     @Transactional
     public void delete(UUID id) {
         CurrentUser user = authFacade.currentUser();
-        Transaction txn = transactionRepository
-                .findByIdAndUserIdForUpdate(id, user.userId())
-                .orElseThrow(() -> new NotFoundException("Transaction not found"));
-        if (transactionRepository.deleteById(id) == 0) {
-            throw new NotFoundException("Transaction not found");
+        Optional<Transaction> found = transactionRepository.findByIdAndUserIdForUpdate(id, user.userId());
+        if (found.isEmpty()) {
+            return;
+        }
+        Transaction txn = found.get();
+        if (transactionRepository.deleteByIdAndUserId(id, user.userId()) == 0) {
+            return;
         }
         applyBalance(txn, txn.getAmount().negate());
     }

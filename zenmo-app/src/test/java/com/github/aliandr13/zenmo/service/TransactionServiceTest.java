@@ -644,17 +644,16 @@ class TransactionServiceTest {
     }
 
     @Test
-    void deleteThrowsWhenRowDisappearsBeforeDelete() {
+    void deleteIsNoOpWhenRowDisappearsBeforeDelete() {
         UUID userId = UUID.randomUUID();
         UUID txnId = UUID.randomUUID();
         givenUser(userId);
         given(transactionRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.of(
                 txn(txnId, userId, UUID.randomUUID(), "-50.00", TransactionStatus.POSTED)));
-        given(transactionRepository.deleteById(txnId)).willReturn(0);
+        given(transactionRepository.deleteByIdAndUserId(txnId, userId)).willReturn(0);
 
-        assertThatThrownBy(() -> transactionService.delete(txnId))
-                .isInstanceOf(NotFoundException.class)
-                .hasMessageContaining("Transaction not found");
+        transactionService.delete(txnId);
+
         verify(accountRepository, never()).adjustBalance(any(), any(), any());
     }
 
@@ -666,11 +665,11 @@ class TransactionServiceTest {
         givenUser(userId);
         given(transactionRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.of(
                 txn(txnId, userId, accountId, "-50.00", TransactionStatus.POSTED)));
-        given(transactionRepository.deleteById(txnId)).willReturn(1);
+        given(transactionRepository.deleteByIdAndUserId(txnId, userId)).willReturn(1);
 
         transactionService.delete(txnId);
 
-        verify(transactionRepository).deleteById(eq(txnId));
+        verify(transactionRepository).deleteByIdAndUserId(eq(txnId), eq(userId));
         verify(accountRepository).adjustBalance(accountId, userId, new BigDecimal("50.00"));
     }
 
@@ -681,25 +680,24 @@ class TransactionServiceTest {
         givenUser(userId);
         given(transactionRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.of(
                 txn(txnId, userId, UUID.randomUUID(), "-50.00", TransactionStatus.PENDING)));
-        given(transactionRepository.deleteById(txnId)).willReturn(1);
+        given(transactionRepository.deleteByIdAndUserId(txnId, userId)).willReturn(1);
 
         transactionService.delete(txnId);
 
-        verify(transactionRepository).deleteById(eq(txnId));
+        verify(transactionRepository).deleteByIdAndUserId(eq(txnId), eq(userId));
         verify(accountRepository, never()).adjustBalance(any(), any(), any());
     }
 
     @Test
-    void deleteThrowsWhenTransactionNotFoundForUser() {
+    void deleteIsNoOpWhenTransactionNotFoundForUser() {
         UUID userId = UUID.randomUUID();
         UUID txnId = UUID.randomUUID();
         givenUser(userId);
         given(transactionRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.empty());
 
-        assertThatThrownBy(() -> transactionService.delete(txnId))
-                .isInstanceOf(NotFoundException.class)
-                .hasMessageContaining("Transaction not found");
-        verify(transactionRepository, never()).deleteById(any());
+        transactionService.delete(txnId);
+
+        verify(transactionRepository, never()).deleteByIdAndUserId(any(), any());
         verify(accountRepository, never()).adjustBalance(any(), any(), any());
     }
 

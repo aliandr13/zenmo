@@ -230,13 +230,23 @@ class AccountJdbcRepositoryIT {
     }
 
     @Test
-    void deleteById_removesRow() {
+    void deleteByIdAndUserId_removesRow() {
         UUID accountId = UUID.randomUUID();
         repository.save(sampleAccount(accountId, USER_A));
 
-        repository.deleteById(accountId);
+        assertThat(repository.deleteByIdAndUserId(accountId, USER_A)).isEqualTo(1);
 
         assertThat(repository.findByIdAndUserId(accountId, USER_A)).isEmpty();
+    }
+
+    @Test
+    void deleteByIdAndUserId_doesNothingForAnotherUsersAccount() {
+        UUID accountId = UUID.randomUUID();
+        repository.save(sampleAccount(accountId, USER_A));
+
+        assertThat(repository.deleteByIdAndUserId(accountId, USER_B)).isZero();
+
+        assertThat(repository.findByIdAndUserId(accountId, USER_A)).isPresent();
     }
 
     private Account sampleAccount(UUID id, UUID userId) {

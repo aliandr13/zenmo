@@ -26,27 +26,25 @@ public interface CategoryRepository {
     boolean existsByIdAndUserId(UUID id, UUID userId);
 
     /**
-     * Returns whether a category with the given name exists for the user.
-     */
-    boolean existsByUserIdAndNameIgnoreCase(UUID userId, String name);
-
-    /**
-     * Returns whether another category (with an id other than {@code excludeId}) has the given name for the user.
-     */
-    boolean existsByUserIdAndNameIgnoreCaseAndIdNot(UUID userId, String name, UUID excludeId);
-
-    /**
      * Saves a category.
+     *
+     * @throws org.springframework.dao.DuplicateKeyException if the user already has a category with this name
+     *     (case-insensitive)
      */
     void save(Category category);
 
     /**
      * Updates name, parent and color of an existing category owned by the category's user.
+     *
+     * @throws org.springframework.dao.DuplicateKeyException if another category of the user has this name
+     *     (case-insensitive)
      */
     void update(Category category);
 
     /**
-     * Deletes a category by id; the database cascades the delete to its subcategories.
+     * Deletes a category by id if it belongs to the user; the database cascades the delete to its subcategories.
+     *
+     * @return the number of rows deleted (0 if there is no such category for the user)
      */
-    void deleteById(UUID id);
+    int deleteByIdAndUserId(UUID id, UUID userId);
 }

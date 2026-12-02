@@ -41,11 +41,6 @@ public interface TransactionRepository {
     Optional<Transaction> findByIdAndUserIdForUpdate(UUID id, UUID userId);
 
     /**
-     * Returns whether a transaction exists for the given id and user.
-     */
-    boolean existsByIdAndUserId(UUID id, UUID userId);
-
-    /**
      * Saves a transaction.
      */
     void save(Transaction txn);
@@ -59,9 +54,9 @@ public interface TransactionRepository {
     int update(Transaction txn);
 
     /**
-     * Deletes a transaction by id.
+     * Deletes a transaction by id if it belongs to the user.
      *
-     * @return the number of rows deleted (0 if the transaction no longer exists)
+     * @return the number of rows deleted (0 if there is no such transaction for the user)
      */
-    int deleteById(UUID id);
+    int deleteByIdAndUserId(UUID id, UUID userId);
 }

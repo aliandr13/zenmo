@@ -28,11 +28,15 @@ public interface AccountRepository {
 
     /**
      * Saves an account.
+     *
+     * @throws org.springframework.dao.DuplicateKeyException if the user already has an account with this name and type
      */
     void save(Account account);
 
     /**
      * Updates an existing account (row must belong to the account's user).
+     *
+     * @throws org.springframework.dao.DuplicateKeyException if another account of the user has this name and type
      */
     void update(Account account);
 
@@ -44,7 +48,9 @@ public interface AccountRepository {
     int adjustBalance(UUID id, UUID userId, BigDecimal delta);
 
     /**
-     * Deletes an account by id.
+     * Deletes an account by id if it belongs to the user.
+     *
+     * @return the number of rows deleted (0 if there is no such account for the user)
      */
-    void deleteById(UUID id);
+    int deleteByIdAndUserId(UUID id, UUID userId);
 }
