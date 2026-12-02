@@ -88,7 +88,7 @@ public class AccountService {
         try {
             accountRepository.save(account);
         } catch (DuplicateKeyException e) {
-            throw rejected("create", account.getId(), new ConflictException(DUPLICATE_NAME, e));
+            throw rejected("create", null, new ConflictException(DUPLICATE_NAME, e));
         }
         log.info("Account created: id={}, type={}, currency={}", account.getId(), account.getType(),
                 account.getCurrency());

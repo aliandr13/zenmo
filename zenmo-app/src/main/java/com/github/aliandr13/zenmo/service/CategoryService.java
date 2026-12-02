@@ -81,7 +81,7 @@ public class CategoryService {
         try {
             categoryRepository.save(category);
         } catch (DuplicateKeyException e) {
-            throw rejected("create", category.getId(), new ConflictException(DUPLICATE_NAME, e));
+            throw rejected("create", null, new ConflictException(DUPLICATE_NAME, e));
         }
         log.info("Category created: id={}, parent={}", category.getId(), category.getParentId());
         return CategoryResponse.from(category);
