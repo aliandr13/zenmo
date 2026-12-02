@@ -36,10 +36,11 @@ public interface CategoryRepository {
     /**
      * Updates name, parent and color of an existing category owned by the category's user.
      *
+     * @return number of rows updated (0 when the category does not exist for the user)
      * @throws org.springframework.dao.DuplicateKeyException if another category of the user has this name
      *     (case-insensitive)
      */
-    void update(Category category);
+    int update(Category category);
 
     /**
      * Deletes a category by id if it belongs to the user; the database cascades the delete to its subcategories.

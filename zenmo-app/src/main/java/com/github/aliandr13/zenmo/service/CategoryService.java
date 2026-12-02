@@ -108,10 +108,15 @@ public class CategoryService {
                 .color(request.color())
                 .createdAt(existing.getCreatedAt())
                 .build();
+        int updated;
         try {
-            categoryRepository.update(merged);
+            updated = categoryRepository.update(merged);
         } catch (DuplicateKeyException e) {
             throw rejected("update", id, new ConflictException(DUPLICATE_NAME, e));
+        }
+        if (updated == 0) {
+            // Deleted between the read and the update (DELETE does not wait for this transaction).
+            throw rejected("update", id, new NotFoundException("Category not found"));
         }
         log.info("Category updated: id={}, parent={} -> {}", id, existing.getParentId(), merged.getParentId());
         return CategoryResponse.from(merged);

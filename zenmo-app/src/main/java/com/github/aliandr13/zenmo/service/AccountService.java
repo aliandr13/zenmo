@@ -100,12 +100,15 @@ public class AccountService {
     /**
      * Updates an existing account for the current user. The name is trimmed and checked for duplicates like on
      * {@link #create}.
+     *
+     * <p>The row is locked while it is read, so a POSTED transaction that changes the balance at the same moment
+     * waits and is applied on top of the update instead of being overwritten by the balance read here.
      */
     @Transactional
     public AccountResponse update(UUID id, AccountRequest request) {
         CurrentUser user = authFacade.currentUser();
         log.info("Account update requested: id={}, type={}, currency={}", id, request.type(), request.currency());
-        Account existing = accountRepository.findByIdAndUserId(id, user.userId())
+        Account existing = accountRepository.findByIdAndUserIdForUpdate(id, user.userId())
                 .orElseThrow(() -> rejected("update", id, new NotFoundException("Account not found")));
         CreditSchedule schedule = creditSchedule("update", id, request);
         Account merged = Account.builder()
@@ -128,10 +131,14 @@ public class AccountService {
                 .archived(existing.isArchived())
                 .createdAt(existing.getCreatedAt())
                 .build();
+        int updated;
         try {
-            accountRepository.update(merged);
+            updated = accountRepository.update(merged);
         } catch (DuplicateKeyException e) {
             throw rejected("update", id, new ConflictException(DUPLICATE_NAME, e));
+        }
+        if (updated == 0) {
+            throw rejected("update", id, new NotFoundException("Account not found"));
         }
         log.info("Account updated: id={}, type={} -> {}, currency={} -> {}", id, existing.getType(),
                 merged.getType(), existing.getCurrency(), merged.getCurrency());

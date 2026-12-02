@@ -6,8 +6,18 @@ import com.github.aliandr13.zenmo.account.dto.AccountResponse;
 import com.github.aliandr13.zenmo.auth.dto.LoginRequest;
 import com.github.aliandr13.zenmo.auth.dto.RegisterRequest;
 import com.github.aliandr13.zenmo.auth.dto.TokensResponse;
+import com.github.aliandr13.zenmo.transaction.TransactionStatus;
+import com.github.aliandr13.zenmo.transaction.dto.TransactionRequest;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -212,5 +222,83 @@ class AccountControllerIT {
         assertThat(delete(otherToken, foreign.id())).isEqualTo(204);
 
         assertThat(get(ownerToken, foreign.id()).name()).isEqualTo("Main");
+    }
+
+    @Test
+    void updateOfADeletedAccountReturns404() {
+        String token = loginAndGetToken();
+        AccountResponse own = create(token, request("Main", CHECKING));
+        delete(token, own.id());
+
+        assertThatThrownBy(() -> update(token, own.id(), request("Renamed", CHECKING)))
+                .isInstanceOf(HttpClientErrorException.NotFound.class);
+    }
+
+    /**
+     * ZEN-045: an account PUT that keeps the balance ({@code currentBalance} null) must not overwrite balance changes
+     * of POSTED transactions created at the same moment.
+     */
+    @Test
+    void concurrentUpdatesDoNotLoseBalanceChangesOfPostedTransactions() throws Exception {
+        String token = loginAndGetToken();
+        AccountResponse account = create(token,
+                new AccountRequest("Checking", CHECKING, "USD", null, new BigDecimal("1000.00"), null, null, null));
+        AccountRequest rename = request("Checking", CHECKING);
+        TransactionRequest purchase = new TransactionRequest(account.id(), null, LocalDate.now(), LocalDate.now(),
+                new BigDecimal("-10.00"), "USD", null, null, TransactionStatus.POSTED);
+        int pairs = 20;
+
+        List<Runnable> calls = new ArrayList<>();
+        for (int i = 0; i < pairs; i++) {
+            calls.add(() -> update(token, account.id(), rename));
+            calls.add(() -> createTransaction(token, purchase));
+        }
+        runConcurrently(calls);
+
+        assertThat(get(token, account.id()).currentBalance())
+                .isEqualByComparingTo(new BigDecimal("1000.00").subtract(new BigDecimal("10.00").multiply(
+                        BigDecimal.valueOf(pairs))));
+    }
+
+    private AccountResponse update(String token, UUID id, AccountRequest request) {
+        return IntegrationTestRestClient.create().put()
+                .uri(base() + "/api/accounts/" + id)
+                .contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .body(request)
+                .retrieve()
+                .body(AccountResponse.class);
+    }
+
+    private void createTransaction(String token, TransactionRequest request) {
+        IntegrationTestRestClient.create().post()
+                .uri(base() + "/api/transactions")
+                .contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .body(request)
+                .retrieve()
+                .toBodilessEntity();
+    }
+
+    /** Starts all {@code calls} at the same moment and waits for them; any failed call fails the test. */
+    private static void runConcurrently(List<Runnable> calls) throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(calls.size());
+        try {
+            CountDownLatch start = new CountDownLatch(1);
+            List<Future<?>> results = new ArrayList<>();
+            for (Runnable call : calls) {
+                results.add(pool.submit(() -> {
+                    start.await();
+                    call.run();
+                    return null;
+                }));
+            }
+            start.countDown();
+            for (Future<?> r : results) {
+                r.get(30, TimeUnit.SECONDS);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
     }
 }

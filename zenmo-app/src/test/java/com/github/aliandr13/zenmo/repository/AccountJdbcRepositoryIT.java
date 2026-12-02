@@ -147,6 +147,26 @@ class AccountJdbcRepositoryIT {
     }
 
     @Test
+    void update_returnsZeroForMissingOrAnotherUsersAccount() {
+        UUID accountId = UUID.randomUUID();
+        repository.save(sampleAccountBuilder(accountId, USER_A).name("Mine").build());
+
+        assertThat(repository.update(sampleAccountBuilder(accountId, USER_B).name("Hijacked").build())).isZero();
+        assertThat(repository.update(sampleAccountBuilder(UUID.randomUUID(), USER_A).name("Ghost").build())).isZero();
+        assertThat(repository.findByIdAndUserId(accountId, USER_A).orElseThrow().getName()).isEqualTo("Mine");
+    }
+
+    @Test
+    void findByIdAndUserIdForUpdate_findsOnlyOwnAccount() {
+        UUID accountId = UUID.randomUUID();
+        repository.save(sampleAccountBuilder(accountId, USER_A).name("Mine").build());
+
+        assertThat(repository.findByIdAndUserIdForUpdate(accountId, USER_A)).get()
+                .extracting(Account::getName).isEqualTo("Mine");
+        assertThat(repository.findByIdAndUserIdForUpdate(accountId, USER_B)).isEmpty();
+    }
+
+    @Test
     void update_persistsChanges() {
         UUID accountId = UUID.randomUUID();
         Account saved = sampleAccountBuilder(accountId, USER_A)
@@ -170,7 +190,7 @@ class AccountJdbcRepositoryIT {
                 .archived(false)
                 .createdAt(saved.getCreatedAt())
                 .build();
-        repository.update(merged);
+        assertThat(repository.update(merged)).isEqualTo(1);
 
         Account a = repository.findByIdAndUserId(accountId, USER_A).orElseThrow();
         assertThat(a.getName()).isEqualTo("After");
