@@ -13,6 +13,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * Application service for account operations.
  */
+@Slf4j
 @Service
 public class AccountService {
 
@@ -136,7 +138,9 @@ public class AccountService {
     @Transactional
     public void delete(UUID id) {
         CurrentUser user = authFacade.currentUser();
-        accountRepository.deleteByIdAndUserId(id, user.userId());
+        int deleted = accountRepository.deleteByIdAndUserId(id, user.userId());
+        // deleted = 0: missing or another user's account (idempotent no-op).
+        log.info("Account delete: id={}, user={}, deleted={}", id, user.userId(), deleted);
     }
 
     private record CreditSchedule(Integer paymentDueDay, Integer closingDay) {

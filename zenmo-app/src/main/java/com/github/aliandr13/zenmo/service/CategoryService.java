@@ -12,6 +12,7 @@ import com.github.aliandr13.zenmo.utils.StringUtils;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,6 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * Application service for category operations.
  */
+@Slf4j
 @Service
 public class CategoryService {
 
@@ -119,7 +121,10 @@ public class CategoryService {
     @Transactional
     public void delete(UUID id) {
         CurrentUser user = authFacade.currentUser();
-        categoryRepository.deleteByIdAndUserId(id, user.userId());
+        int deleted = categoryRepository.deleteByIdAndUserId(id, user.userId());
+        // deleted = 0: missing or another user's category (idempotent no-op). Subcategories are deleted by cascade
+        // and not counted.
+        log.info("Category delete: id={}, user={}, deleted={}", id, user.userId(), deleted);
     }
 
     /**

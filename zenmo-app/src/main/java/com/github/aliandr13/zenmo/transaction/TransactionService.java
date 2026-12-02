@@ -149,13 +149,18 @@ public class TransactionService {
         CurrentUser user = authFacade.currentUser();
         Optional<Transaction> found = transactionRepository.findByIdAndUserIdForUpdate(id, user.userId());
         if (found.isEmpty()) {
+            log.info("Transaction delete no-op (not found for user): id={}, user={}", id, user.userId());
             return;
         }
         Transaction txn = found.get();
         if (transactionRepository.deleteByIdAndUserId(id, user.userId()) == 0) {
+            log.info("Transaction delete no-op (row gone before delete): id={}, user={}", id, user.userId());
             return;
         }
         applyBalance(txn, txn.getAmount().negate());
+        // status=POSTED means the balance was reversed.
+        log.info("Transaction deleted: id={}, user={}, account={}, status={}",
+                id, user.userId(), txn.getAccountId(), txn.getStatus());
     }
 
     /**
