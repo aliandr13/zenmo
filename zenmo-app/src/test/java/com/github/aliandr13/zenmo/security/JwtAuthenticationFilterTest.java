@@ -3,6 +3,7 @@ package com.github.aliandr13.zenmo.security;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jws;
 import io.jsonwebtoken.JwtException;
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import java.util.UUID;
@@ -47,6 +48,21 @@ class JwtAuthenticationFilterTest {
         assertThat(auth).isNotNull();
         assertThat(((UserPrincipal) auth.getPrincipal()).userId()).isEqualTo(userId);
         assertThat(auth.getDetails()).isNotNull();
+    }
+
+    @Test
+    void errorDispatchAlsoPutsUserIdIntoMdc() throws Exception {
+        UUID userId = UUID.randomUUID();
+        givenToken("good", userId.toString(), "user@example.com", "access");
+        MockHttpServletRequest errorDispatch = request("good");
+        errorDispatch.setDispatcherType(DispatcherType.ERROR);
+        AtomicReference<String> seenInChain = new AtomicReference<>();
+
+        filter.doFilter(errorDispatch, new MockHttpServletResponse(),
+                (req, res) -> seenInChain.set(MDC.get(JwtAuthenticationFilter.MDC_USER_ID)));
+
+        assertThat(seenInChain.get()).isEqualTo(userId.toString());
+        assertThat(MDC.get(JwtAuthenticationFilter.MDC_USER_ID)).isNull();
     }
 
     @Test

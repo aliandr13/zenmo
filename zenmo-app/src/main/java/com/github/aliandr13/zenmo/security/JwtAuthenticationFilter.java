@@ -73,5 +73,14 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             MDC.remove(MDC_USER_ID);
         }
     }
+
+    /**
+     * Also runs on the error dispatch ({@code /error}), so lines logged while the error is handled still carry the
+     * user id. The default ({@code true}) skips it, and those lines would show {@code [user=-]}.
+     */
+    @Override
+    protected boolean shouldNotFilterErrorDispatch() {
+        return false;
+    }
 }
 
