@@ -8,6 +8,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.UUID;
+import org.slf4j.MDC;
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -16,10 +17,14 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
- * Filter that authenticates requests using a Bearer JWT.
+ * Filter that authenticates requests using a Bearer JWT. For an authenticated request the user id is put into the
+ * logging MDC under {@link #MDC_USER_ID} for the rest of the request, so every log line shows who made the call.
  */
 @Component
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
+
+    /** MDC key holding the authenticated user's id (see {@code logback-spring.xml}). */
+    public static final String MDC_USER_ID = "userId";
 
     private final JwtService jwtService;
 
@@ -54,13 +59,19 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                             new UsernamePasswordAuthenticationToken(principal, null, principal.getAuthorities());
                     authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
                     SecurityContextHolder.getContext().setAuthentication(authentication);
+                    MDC.put(MDC_USER_ID, userId.toString());
                 }
             } catch (Exception ignored) {
                 // Invalid token – leave context unauthenticated
             }
         }
 
-        filterChain.doFilter(request, response);
+        try {
+            filterChain.doFilter(request, response);
+        } finally {
+            // Jetty reuses threads: never leak one request's user into the next.
+            MDC.remove(MDC_USER_ID);
+        }
     }
 }
 

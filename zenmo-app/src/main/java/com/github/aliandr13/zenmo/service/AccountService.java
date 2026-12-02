@@ -138,9 +138,10 @@ public class AccountService {
     @Transactional
     public void delete(UUID id) {
         CurrentUser user = authFacade.currentUser();
+        log.info("Account delete requested: id={}", id);
         int deleted = accountRepository.deleteByIdAndUserId(id, user.userId());
         // deleted = 0: missing or another user's account (idempotent no-op).
-        log.info("Account delete: id={}, user={}, deleted={}", id, user.userId(), deleted);
+        log.info("Account delete done: id={}, deleted={}", id, deleted);
     }
 
     private record CreditSchedule(Integer paymentDueDay, Integer closingDay) {

@@ -121,10 +121,11 @@ public class CategoryService {
     @Transactional
     public void delete(UUID id) {
         CurrentUser user = authFacade.currentUser();
+        log.info("Category delete requested: id={}", id);
         int deleted = categoryRepository.deleteByIdAndUserId(id, user.userId());
         // deleted = 0: missing or another user's category (idempotent no-op). Subcategories are deleted by cascade
         // and not counted.
-        log.info("Category delete: id={}, user={}, deleted={}", id, user.userId(), deleted);
+        log.info("Category delete done: id={}, deleted={}", id, deleted);
     }
 
     /**
