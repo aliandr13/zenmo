@@ -231,7 +231,25 @@ class TransferControllerIT {
                 BigDecimal.ONE, DAY, DAY, null, TransactionStatus.POSTED)))
                 .isInstanceOf(HttpClientErrorException.NotFound.class);
 
+        // More than 2 decimals would be rounded in the legs but not in the balance update.
+        AccountResponse savings = createAccount("Savings", SAVINGS, "USD", "0.00");
+        for (String amount : List.of("0.005", "0.001", "1.999")) {
+            assertThatThrownBy(() -> createTransfer(new TransferRequest(checking.id(), savings.id(),
+                    new BigDecimal(amount), DAY, DAY, null, TransactionStatus.POSTED)))
+                    .isInstanceOf(HttpClientErrorException.BadRequest.class);
+        }
+        assertThatThrownBy(() -> client.post()
+                .uri(base() + "/api/transactions")
+                .contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.AUTHORIZATION, bearer())
+                .body(new TransactionRequest(checking.id(), null, DAY, DAY, new BigDecimal("-0.005"), "USD", null,
+                        null, TransactionStatus.POSTED))
+                .retrieve()
+                .toBodilessEntity())
+                .isInstanceOf(HttpClientErrorException.BadRequest.class);
+
         assertThat(balance(checking.id())).isEqualByComparingTo("1000.00");
+        assertThat(balance(savings.id())).isEqualByComparingTo("0.00");
     }
 
     @Test
