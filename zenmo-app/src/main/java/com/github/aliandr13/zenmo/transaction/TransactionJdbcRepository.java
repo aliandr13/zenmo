@@ -35,40 +35,75 @@ public class TransactionJdbcRepository implements TransactionRepository {
     private static final String GET_BY_TRANSFER_ID_AND_USER =
             "SELECT * FROM transactions WHERE transfer_id = ? AND user_id = ? ORDER BY id";
     // Locks the legs in id order, so two requests on the same transfer cannot deadlock.
-    private static final String GET_BY_TRANSFER_ID_AND_USER_FOR_UPDATE = GET_BY_TRANSFER_ID_AND_USER + " FOR UPDATE";
-    // List and get-by-id queries: each row plus the account of the other leg when the row is part of a transfer.
-    // The join is scoped to the user and uses transactions_transfer_id_idx.
-    private static final String SELECT_WITH_COUNTERPART =
-            "SELECT t.*, p.account_id AS counterpart_account_id FROM transactions t "
-                    + "LEFT JOIN transactions p ON p.transfer_id = t.transfer_id AND p.user_id = t.user_id "
-                    + "AND p.id <> t.id ";
-    private static final String GET_BY_ID_AND_USER = SELECT_WITH_COUNTERPART + "WHERE t.id = ? AND t.user_id = ?";
-    // Newest first, with a unique tie-breaker so LIMIT/OFFSET pages are deterministic (no row on two pages or on
-    // none). Both legs of a transfer share date and created_at; sorting on the transfer id next keeps them adjacent.
-    private static final String NEWEST_FIRST_PAGE = " ORDER BY t.transaction_date DESC, t.created_at DESC, "
-            + "COALESCE(t.transfer_id, t.id) DESC, t.id DESC LIMIT ? OFFSET ?";
-    private static final String GET_BY_USER_AND_DATE = SELECT_WITH_COUNTERPART
-            + "WHERE t.user_id = ? AND t.transaction_date BETWEEN ? AND ?" + NEWEST_FIRST_PAGE;
-    private static final String COUNT_BY_USER_AND_DATE =
-            "SELECT COUNT(1) FROM transactions WHERE user_id = ? AND transaction_date BETWEEN ? AND ?";
-    private static final String GET_BY_USER = SELECT_WITH_COUNTERPART + "WHERE t.user_id = ?" + NEWEST_FIRST_PAGE;
+    private static final String GET_BY_TRANSFER_ID_AND_USER_FOR_UPDATE =
+            "SELECT * FROM transactions WHERE transfer_id = ? AND user_id = ? ORDER BY id FOR UPDATE";
+
+    // List and get-by-id queries return each row plus the account of the other leg when the row is part of a
+    // transfer (counterpart_account_id). The join is scoped to the user and uses transactions_transfer_id_idx.
+    // List order: newest first, with a unique tie-breaker so LIMIT/OFFSET pages are deterministic (no row on two
+    // pages or on none). Both legs of a transfer share date and created_at; sorting on the transfer id next keeps
+    // them adjacent.
+    private static final String GET_BY_ID_AND_USER =
+            """
+            SELECT t.*, p.account_id AS counterpart_account_id
+            FROM transactions t
+            LEFT JOIN transactions p ON p.transfer_id = t.transfer_id AND p.user_id = t.user_id AND p.id <> t.id
+            WHERE t.id = ? AND t.user_id = ?
+            """;
+    private static final String GET_BY_USER =
+            """
+            SELECT t.*, p.account_id AS counterpart_account_id
+            FROM transactions t
+            LEFT JOIN transactions p ON p.transfer_id = t.transfer_id AND p.user_id = t.user_id AND p.id <> t.id
+            WHERE t.user_id = ?
+            ORDER BY t.transaction_date DESC, t.created_at DESC, COALESCE(t.transfer_id, t.id) DESC, t.id DESC
+            LIMIT ? OFFSET ?
+            """;
+    private static final String GET_BY_USER_AND_ACCOUNT =
+            """
+            SELECT t.*, p.account_id AS counterpart_account_id
+            FROM transactions t
+            LEFT JOIN transactions p ON p.transfer_id = t.transfer_id AND p.user_id = t.user_id AND p.id <> t.id
+            WHERE t.user_id = ? AND t.account_id = ?
+            ORDER BY t.transaction_date DESC, t.created_at DESC, COALESCE(t.transfer_id, t.id) DESC, t.id DESC
+            LIMIT ? OFFSET ?
+            """;
+    private static final String GET_BY_USER_AND_DATE =
+            """
+            SELECT t.*, p.account_id AS counterpart_account_id
+            FROM transactions t
+            LEFT JOIN transactions p ON p.transfer_id = t.transfer_id AND p.user_id = t.user_id AND p.id <> t.id
+            WHERE t.user_id = ? AND t.transaction_date BETWEEN ? AND ?
+            ORDER BY t.transaction_date DESC, t.created_at DESC, COALESCE(t.transfer_id, t.id) DESC, t.id DESC
+            LIMIT ? OFFSET ?
+            """;
     private static final String COUNT_BY_USER = "SELECT COUNT(1) FROM transactions WHERE user_id = ?";
-    private static final String GET_BY_USER_AND_ACCOUNT = SELECT_WITH_COUNTERPART
-            + "WHERE t.user_id = ? AND t.account_id = ?" + NEWEST_FIRST_PAGE;
     private static final String COUNT_BY_USER_AND_ACCOUNT =
             "SELECT COUNT(1) FROM transactions WHERE user_id = ? AND account_id = ?";
+    private static final String COUNT_BY_USER_AND_DATE =
+            "SELECT COUNT(1) FROM transactions WHERE user_id = ? AND transaction_date BETWEEN ? AND ?";
     private static final String SUM_PENDING_BY_USER_AND_ACCOUNT =
             "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE user_id = ? AND account_id = ? AND status = ?";
     private static final String SUM_PENDING_BY_USER_GROUP_BY_ACCOUNT =
-            "SELECT account_id, SUM(amount) AS total FROM transactions WHERE user_id = ? AND status = ? "
-                    + "GROUP BY account_id";
+            """
+            SELECT account_id, SUM(amount) AS total
+            FROM transactions
+            WHERE user_id = ? AND status = ?
+            GROUP BY account_id
+            """;
     private static final String INSERT =
-            "INSERT INTO transactions (id, user_id, account_id, category_id, transaction_date, post_date, amount, currency, "
-                    + "description, merchant, status, created_at, transfer_id) "
-                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+            """
+            INSERT INTO transactions (id, user_id, account_id, category_id, transaction_date, post_date, amount,
+                                      currency, description, merchant, status, created_at, transfer_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """;
     private static final String UPDATE =
-            "UPDATE transactions SET account_id = ?, category_id = ?, transaction_date = ?, post_date = ?, amount = ?, "
-                    + "currency = ?, description = ?, merchant = ?, status = ? WHERE id = ? AND user_id = ?";
+            """
+            UPDATE transactions
+            SET account_id = ?, category_id = ?, transaction_date = ?, post_date = ?, amount = ?, currency = ?,
+                description = ?, merchant = ?, status = ?
+            WHERE id = ? AND user_id = ?
+            """;
 
     private final JdbcTemplate jdbcTemplate;
 
@@ -190,8 +225,7 @@ public class TransactionJdbcRepository implements TransactionRepository {
     private static final RowMapper<Transaction> ROW_MAPPER = (rs, rowNum) -> map(rs).build();
 
     /**
-     * For the queries built on {@link #SELECT_WITH_COUNTERPART} (list, get by id), which also return
-     * {@code counterpart_account_id}.
+     * For the list and get-by-id queries, which also return {@code counterpart_account_id}.
      */
     private static final RowMapper<Transaction> WITH_COUNTERPART_ROW_MAPPER = (rs, rowNum) -> map(rs)
             .counterpartAccountId(toUuid(rs.getString("counterpart_account_id")))

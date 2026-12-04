@@ -21,16 +21,22 @@ public class AccountJdbcRepository implements AccountRepository {
 
     private static final String GET_BY_USER_ID = "SELECT * FROM account WHERE user_id = ? ORDER BY created_at DESC";
     private static final String GET_BY_ID_AND_USER = "SELECT * FROM account WHERE id = ? AND user_id = ?";
-    private static final String GET_BY_ID_AND_USER_FOR_UPDATE = GET_BY_ID_AND_USER + " FOR UPDATE";
+    private static final String GET_BY_ID_AND_USER_FOR_UPDATE =
+            "SELECT * FROM account WHERE id = ? AND user_id = ? FOR UPDATE";
     private static final String DELETE_BY_ID_AND_USER_ID = "DELETE FROM account WHERE id = ? AND user_id = ?";
     private static final String INSERT =
-            "INSERT INTO account (id, user_id, name, type, currency, credit_limit, current_balance, "
-                    + "statement_balance, payment_due_day, closing_day, archived, created_at) "
-                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+            """
+            INSERT INTO account (id, user_id, name, type, currency, credit_limit, current_balance, statement_balance,
+                                 payment_due_day, closing_day, archived, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """;
     private static final String UPDATE =
-            "UPDATE account SET name = ?, type = ?, currency = ?, credit_limit = ?, current_balance = ?, "
-                    + "statement_balance = ?, payment_due_day = ?, closing_day = ?, archived = ? "
-                    + "WHERE id = ? AND user_id = ?";
+            """
+            UPDATE account
+            SET name = ?, type = ?, currency = ?, credit_limit = ?, current_balance = ?, statement_balance = ?,
+                payment_due_day = ?, closing_day = ?, archived = ?
+            WHERE id = ? AND user_id = ?
+            """;
     private static final String ADJUST_BALANCE =
             "UPDATE account SET current_balance = current_balance + ? WHERE id = ? AND user_id = ?";
 

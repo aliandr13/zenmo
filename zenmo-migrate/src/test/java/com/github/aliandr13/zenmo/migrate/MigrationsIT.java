@@ -58,8 +58,11 @@ class MigrationsIT {
     @Test
     void transferIndexesExist() throws SQLException {
         try (Connection c = connect(); Statement st = c.createStatement();
-                ResultSet rs = st.executeQuery("SELECT indexname FROM pg_indexes WHERE tablename = 'transactions' "
-                        + "AND indexname LIKE 'transactions_transfer%' ORDER BY indexname")) {
+                ResultSet rs = st.executeQuery("""
+                        SELECT indexname FROM pg_indexes
+                        WHERE tablename = 'transactions' AND indexname LIKE 'transactions_transfer%'
+                        ORDER BY indexname
+                        """)) {
             StringBuilder names = new StringBuilder();
             while (rs.next()) {
                 names.append(rs.getString(1)).append(' ');
@@ -114,8 +117,10 @@ class MigrationsIT {
         UUID id = UUID.randomUUID();
         boolean credit = "CREDIT".equals(type);
         try (Connection c = connect(); PreparedStatement ps = c.prepareStatement(
-                "INSERT INTO account (id, user_id, name, type, currency, payment_due_day, closing_day) "
-                        + "VALUES (?, ?, ?, ?, 'USD', ?, ?)")) {
+                """
+                INSERT INTO account (id, user_id, name, type, currency, payment_due_day, closing_day)
+                VALUES (?, ?, ?, ?, 'USD', ?, ?)
+                """)) {
             ps.setObject(1, id);
             ps.setObject(2, TEST_USER);
             ps.setString(3, name);
@@ -131,8 +136,11 @@ class MigrationsIT {
     private static void insertLeg(UUID transferId, UUID accountId, String amount, UUID categoryId)
             throws SQLException {
         try (Connection c = connect(); PreparedStatement ps = c.prepareStatement(
-                "INSERT INTO transactions (user_id, account_id, category_id, transaction_date, amount, currency, "
-                        + "status, transfer_id) VALUES (?, ?, ?, CURRENT_DATE, ?, 'USD', 'PENDING', ?)")) {
+                """
+                INSERT INTO transactions (user_id, account_id, category_id, transaction_date, amount, currency, status,
+                                          transfer_id)
+                VALUES (?, ?, ?, CURRENT_DATE, ?, 'USD', 'PENDING', ?)
+                """)) {
             ps.setObject(1, TEST_USER);
             ps.setObject(2, accountId);
             ps.setObject(3, categoryId);
