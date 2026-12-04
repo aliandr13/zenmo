@@ -39,8 +39,10 @@ public class TransactionJdbcRepository implements TransactionRepository {
     private static final String SELECT_WITH_COUNTERPART =
             "SELECT t.*, p.account_id AS counterpart_account_id FROM transactions t "
                     + "LEFT JOIN transactions p ON p.transfer_id = t.transfer_id AND p.id <> t.id ";
-    private static final String NEWEST_FIRST_PAGE =
-            " ORDER BY t.transaction_date DESC, t.created_at DESC LIMIT ? OFFSET ?";
+    // Newest first, with a unique tie-breaker so LIMIT/OFFSET pages are deterministic (no row on two pages or on
+    // none). Both legs of a transfer share date and created_at; sorting on the transfer id next keeps them adjacent.
+    private static final String NEWEST_FIRST_PAGE = " ORDER BY t.transaction_date DESC, t.created_at DESC, "
+            + "COALESCE(t.transfer_id, t.id) DESC, t.id DESC LIMIT ? OFFSET ?";
     private static final String GET_BY_USER_AND_DATE = SELECT_WITH_COUNTERPART
             + "WHERE t.user_id = ? AND t.transaction_date BETWEEN ? AND ?" + NEWEST_FIRST_PAGE;
     private static final String COUNT_BY_USER_AND_DATE =

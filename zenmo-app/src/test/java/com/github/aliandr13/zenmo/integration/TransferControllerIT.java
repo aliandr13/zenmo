@@ -14,6 +14,7 @@ import com.github.aliandr13.zenmo.transfer.dto.TransferRequest;
 import com.github.aliandr13.zenmo.transfer.dto.TransferResponse;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -109,6 +110,35 @@ class TransferControllerIT {
                 .retrieve()
                 .body(TransferResponse.class);
         assertThat(gotten).isEqualTo(created);
+    }
+
+    @Test
+    void pagingReturnsEveryRowOnceAndKeepsTransferLegsTogether() {
+        AccountResponse checking = createAccount("Checking", CHECKING, "USD", "1000.00");
+        AccountResponse savings = createAccount("Savings", SAVINGS, "USD", "0.00");
+        List<TransferResponse> transfers = new ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            transfers.add(createTransfer(new TransferRequest(checking.id(), savings.id(),
+                    new BigDecimal("1.00"), DAY, DAY, null, TransactionStatus.POSTED)));
+        }
+
+        List<TransactionResponse> rows = new ArrayList<>();
+        for (int p = 0; p < 6; p++) {
+            rows.addAll(client.get()
+                    .uri(base() + "/api/transactions?size=1&page=" + p)
+                    .header(HttpHeaders.AUTHORIZATION, bearer())
+                    .retrieve()
+                    .body(new ParameterizedTypeReference<PageResponse>() {
+                    })
+                    .content());
+        }
+
+        assertThat(rows).extracting(TransactionResponse::id).doesNotHaveDuplicates().hasSize(6);
+        for (int i = 0; i < rows.size(); i += 2) {
+            assertThat(rows.get(i).transferId()).isEqualTo(rows.get(i + 1).transferId());
+        }
+        assertThat(rows).extracting(TransactionResponse::transferId)
+                .containsAll(transfers.stream().map(TransferResponse::id).toList());
     }
 
     @Test
