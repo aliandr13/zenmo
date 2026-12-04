@@ -11,9 +11,17 @@ CREATE TABLE transactions
     currency         VARCHAR(3)     NOT NULL,
     merchant         TEXT,
     status           TEXT           NOT NULL,
-    description      TEXT
+    description      TEXT,
+    -- Transfers between two accounts are stored as two legs (amount < 0 on the source account, amount > 0 on the
+    -- destination) that share the same transfer_id. NULL = regular transaction.
+    transfer_id      UUID,
+    CONSTRAINT transactions_transfer_no_category CHECK (transfer_id IS NULL OR category_id IS NULL),
+    CONSTRAINT transactions_transfer_amount_non_zero CHECK (transfer_id IS NULL OR amount <> 0)
 );
 
 CREATE INDEX transactions_user_id_idx ON transactions (user_id);
 CREATE INDEX transactions_user_id_transaction_date_idx ON transactions (user_id, transaction_date DESC);
 CREATE INDEX transactions_account_id_idx ON transactions (account_id);
+-- At most one outgoing and one incoming leg per transfer.
+CREATE UNIQUE INDEX transactions_transfer_out_idx ON transactions (transfer_id) WHERE transfer_id IS NOT NULL AND amount < 0;
+CREATE UNIQUE INDEX transactions_transfer_in_idx ON transactions (transfer_id) WHERE transfer_id IS NOT NULL AND amount > 0;

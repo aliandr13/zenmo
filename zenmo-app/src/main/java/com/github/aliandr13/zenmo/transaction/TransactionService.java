@@ -1,6 +1,7 @@
 package com.github.aliandr13.zenmo.transaction;
 
 import com.github.aliandr13.zenmo.account.Account;
+import com.github.aliandr13.zenmo.common.ConflictException;
 import com.github.aliandr13.zenmo.common.NotFoundException;
 import com.github.aliandr13.zenmo.repository.AccountRepository;
 import com.github.aliandr13.zenmo.repository.CategoryRepository;
@@ -10,7 +11,6 @@ import com.github.aliandr13.zenmo.transaction.dto.TransactionRequest;
 import com.github.aliandr13.zenmo.transaction.dto.TransactionResponse;
 import com.github.aliandr13.zenmo.utils.StringUtils;
 import com.github.aliandr13.zenmo.utils.UuidUtils;
-import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Optional;
@@ -100,7 +100,7 @@ public class TransactionService {
         validate("create", null, request, user);
         Transaction txn = toTransaction(UuidUtils.uuidV7(), user.userId(), request, Instant.now());
         transactionRepository.save(txn);
-        applyBalance(txn, txn.getAmount());
+        new BalanceChanges().add(txn).applyTo(accountRepository, user.userId());
         log.info("Transaction created: id={}, account={}, status={}, postDate={}, balanceAdjusted={}",
                 txn.getId(), txn.getAccountId(), txn.getStatus(), txn.getPostDate(),
                 txn.getStatus() == TransactionStatus.POSTED);
@@ -114,6 +114,8 @@ public class TransactionService {
      * effect of the new version is applied (if it is POSTED). This covers PENDING → POSTED, POSTED → PENDING,
      * amount changes and moving the transaction to another account.
      *
+     * <p>One leg of a transfer cannot be updated here (409); use the transfer endpoints.
+     *
      * <p>The row is locked while it is read, so two concurrent updates of the same transaction cannot both apply
      * the same balance change.
      */
@@ -125,13 +127,13 @@ public class TransactionService {
         Transaction existing = transactionRepository
                 .findByIdAndUserIdForUpdate(id, user.userId())
                 .orElseThrow(() -> rejected("update", id, new NotFoundException("Transaction not found")));
+        rejectTransferLeg("update", existing);
         validate("update", id, request, user);
         Transaction updated = toTransaction(id, user.userId(), request, existing.getCreatedAt());
         if (transactionRepository.update(updated) == 0) {
             throw rejected("update", id, new NotFoundException("Transaction not found"));
         }
-        applyBalance(existing, existing.getAmount().negate());
-        applyBalance(updated, updated.getAmount());
+        new BalanceChanges().reverse(existing).add(updated).applyTo(accountRepository, user.userId());
         log.info("Transaction updated: id={}, account={} -> {}, status={} -> {}, postDate={} -> {}",
                 id, existing.getAccountId(), updated.getAccountId(),
                 existing.getStatus(), updated.getStatus(), existing.getPostDate(), updated.getPostDate());
@@ -141,6 +143,8 @@ public class TransactionService {
     /**
      * Deletes a transaction by id for the current user. Idempotent: a missing transaction (or one of another user)
      * is a no-op, not an error.
+     *
+     * <p>One leg of a transfer cannot be deleted here (409); use the transfer endpoints.
      *
      * <p>Deleting a {@link TransactionStatus#POSTED} transaction reverses its effect on the account balance. The row
      * is locked while it is read, so two concurrent deletes cannot both reverse it.
@@ -155,11 +159,12 @@ public class TransactionService {
             return;
         }
         Transaction txn = found.get();
+        rejectTransferLeg("delete", txn);
         if (transactionRepository.deleteByIdAndUserId(id, user.userId()) == 0) {
             log.info("Transaction delete no-op (row gone before delete): id={}", id);
             return;
         }
-        applyBalance(txn, txn.getAmount().negate());
+        new BalanceChanges().reverse(txn).applyTo(accountRepository, user.userId());
         // status=POSTED means the balance was reversed.
         log.info("Transaction deleted: id={}, account={}, status={}", id, txn.getAccountId(), txn.getStatus());
     }
@@ -193,6 +198,16 @@ public class TransactionService {
         }
     }
 
+    /**
+     * Rejects editing or deleting one leg of a transfer on its own, which would leave the two accounts out of sync.
+     */
+    private static void rejectTransferLeg(String operation, Transaction txn) {
+        if (txn.getTransferId() != null) {
+            throw rejected(operation, txn.getId(), new ConflictException(
+                    "This transaction is part of a transfer; edit or delete the transfer instead"));
+        }
+    }
+
     private static <E extends RuntimeException> E rejected(String operation, UUID txnId, E ex) {
         log.warn("Transaction {} rejected: id={}: {}", operation, txnId, ex.getMessage());
         return ex;
@@ -214,16 +229,9 @@ public class TransactionService {
                 StringUtils.trimToNull(request.description()),
                 request.merchant(),
                 request.status(),
-                createdAt
+                createdAt,
+                null,
+                null
         );
-    }
-
-    /**
-     * Adds {@code delta} to the transaction's account balance if the transaction is POSTED.
-     */
-    private void applyBalance(Transaction txn, BigDecimal delta) {
-        if (txn.getStatus() == TransactionStatus.POSTED) {
-            accountRepository.adjustBalance(txn.getAccountId(), txn.getUserId(), delta);
-        }
     }
 }

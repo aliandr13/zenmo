@@ -30,4 +30,13 @@ public class Transaction {
     private String merchant;
     private TransactionStatus status;
     private Instant createdAt;
+    /**
+     * Id shared by the two legs of a transfer between accounts; {@code null} for a regular transaction.
+     */
+    private UUID transferId;
+    /**
+     * Account of the other leg of a transfer. Read-only: filled only by the list queries (joined from the other
+     * leg), {@code null} otherwise and never stored.
+     */
+    private UUID counterpartAccountId;
 }

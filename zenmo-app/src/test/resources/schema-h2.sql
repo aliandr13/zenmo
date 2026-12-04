@@ -71,5 +71,9 @@ CREATE TABLE transactions
     description      VARCHAR(500),
     merchant         VARCHAR(200),
     status           VARCHAR(50)    NOT NULL,
-    created_at       TIMESTAMP      NOT NULL
+    created_at       TIMESTAMP      NOT NULL,
+    -- H2 has no partial indexes; Postgres (V5) also has unique indexes for one OUT and one IN leg per transfer.
+    transfer_id      VARCHAR(36),
+    CONSTRAINT transactions_transfer_no_category CHECK (transfer_id IS NULL OR category_id IS NULL),
+    CONSTRAINT transactions_transfer_amount_non_zero CHECK (transfer_id IS NULL OR amount <> 0)
 );
