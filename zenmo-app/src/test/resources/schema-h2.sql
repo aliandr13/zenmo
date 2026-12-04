@@ -77,3 +77,5 @@ CREATE TABLE transactions
     CONSTRAINT transactions_transfer_no_category CHECK (transfer_id IS NULL OR category_id IS NULL),
     CONSTRAINT transactions_transfer_amount_non_zero CHECK (transfer_id IS NULL OR amount <> 0)
 );
+
+CREATE INDEX transactions_transfer_id_idx ON transactions (transfer_id);

@@ -22,6 +22,9 @@ CREATE TABLE transactions
 CREATE INDEX transactions_user_id_idx ON transactions (user_id);
 CREATE INDEX transactions_user_id_transaction_date_idx ON transactions (user_id, transaction_date DESC);
 CREATE INDEX transactions_account_id_idx ON transactions (account_id);
+-- Lookup of a transfer's legs (counterpart join in the list queries, /api/transfers/{id}). The partial unique
+-- indexes below can't serve it: their amount < 0 / amount > 0 predicates don't match those queries.
+CREATE INDEX transactions_transfer_id_idx ON transactions (transfer_id) WHERE transfer_id IS NOT NULL;
 -- At most one outgoing and one incoming leg per transfer.
 CREATE UNIQUE INDEX transactions_transfer_out_idx ON transactions (transfer_id) WHERE transfer_id IS NOT NULL AND amount < 0;
 CREATE UNIQUE INDEX transactions_transfer_in_idx ON transactions (transfer_id) WHERE transfer_id IS NOT NULL AND amount > 0;

@@ -35,10 +35,12 @@ public class TransactionJdbcRepository implements TransactionRepository {
             "SELECT * FROM transactions WHERE transfer_id = ? AND user_id = ? ORDER BY id";
     // Locks the legs in id order, so two requests on the same transfer cannot deadlock.
     private static final String GET_BY_TRANSFER_ID_AND_USER_FOR_UPDATE = GET_BY_TRANSFER_ID_AND_USER + " FOR UPDATE";
-    // List queries: each row plus the account of the other leg when the row is part of a transfer.
+    // List queries: each row plus the account of the other leg when the row is part of a transfer. The join is
+    // scoped to the user and uses transactions_transfer_id_idx.
     private static final String SELECT_WITH_COUNTERPART =
             "SELECT t.*, p.account_id AS counterpart_account_id FROM transactions t "
-                    + "LEFT JOIN transactions p ON p.transfer_id = t.transfer_id AND p.id <> t.id ";
+                    + "LEFT JOIN transactions p ON p.transfer_id = t.transfer_id AND p.user_id = t.user_id "
+                    + "AND p.id <> t.id ";
     // Newest first, with a unique tie-breaker so LIMIT/OFFSET pages are deterministic (no row on two pages or on
     // none). Both legs of a transfer share date and created_at; sorting on the transfer id next keeps them adjacent.
     private static final String NEWEST_FIRST_PAGE = " ORDER BY t.transaction_date DESC, t.created_at DESC, "
