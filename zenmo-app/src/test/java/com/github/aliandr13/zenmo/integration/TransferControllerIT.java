@@ -253,23 +253,144 @@ class TransferControllerIT {
     }
 
     @Test
-    void otherUserCannotSeeOrUseTransfer() {
+    void otherUserCannotReadChangeOrDeleteTransferNorUseItsAccounts() {
         AccountResponse checking = createAccount("Checking", CHECKING, "USD", "1000.00");
         AccountResponse card = createCard("Visa", "0.00");
         TransferResponse created = createTransfer(new TransferRequest(checking.id(), card.id(),
                 new BigDecimal("10.00"), DAY, DAY, null, TransactionStatus.POSTED));
+        String ownerToken = token;
 
         token = loginAndGetToken();
+        AccountResponse otherChecking = createAccount("Other", CHECKING, "USD", "500.00");
         assertThatThrownBy(() -> client.get()
                 .uri(base() + "/api/transfers/" + created.id())
                 .header(HttpHeaders.AUTHORIZATION, bearer())
                 .retrieve()
                 .toBodilessEntity())
                 .isInstanceOf(HttpClientErrorException.NotFound.class);
-        assertThatThrownBy(() -> createTransfer(new TransferRequest(checking.id(), card.id(),
+        // PUT with the other user's own accounts: the transfer isn't theirs.
+        assertThatThrownBy(() -> updateTransfer(created.id(), new TransferRequest(otherChecking.id(), card.id(),
+                new BigDecimal("999.00"), DAY, DAY, null, TransactionStatus.POSTED)))
+                .isInstanceOf(HttpClientErrorException.NotFound.class);
+        deleteTransfer(created.id()); // 204, but a no-op for another user
+        // The owner's accounts as source or destination.
+        assertThatThrownBy(() -> createTransfer(new TransferRequest(otherChecking.id(), card.id(),
                 BigDecimal.ONE, DAY, DAY, null, TransactionStatus.POSTED)))
                 .isInstanceOf(HttpClientErrorException.NotFound.class);
-        deleteTransfer(created.id()); // no-op for another user
+        assertThatThrownBy(() -> createTransfer(new TransferRequest(checking.id(), otherChecking.id(),
+                BigDecimal.ONE, DAY, DAY, null, TransactionStatus.POSTED)))
+                .isInstanceOf(HttpClientErrorException.NotFound.class);
+        assertThat(balance(otherChecking.id())).isEqualByComparingTo("500.00");
+
+        token = ownerToken;
+        assertThat(getTransfer(created.id())).isEqualTo(created);
+        assertThat(balance(checking.id())).isEqualByComparingTo("990.00");
+        assertThat(balance(card.id())).isEqualByComparingTo("10.00");
+    }
+
+    @Test
+    void pagingAcrossATransferOnAPageBoundaryReturnsEveryRowOnce() {
+        AccountResponse checking = createAccount("Checking", CHECKING, "USD", "1000.00");
+        AccountResponse savings = createAccount("Savings", SAVINGS, "USD", "0.00");
+        // Created first, so (newest first) its two legs are rows 20 and 21: the boundary of pages 0 and 1.
+        TransferResponse transfer = createTransfer(new TransferRequest(checking.id(), savings.id(),
+                new BigDecimal("5.00"), DAY, DAY, null, TransactionStatus.POSTED));
+        for (int i = 0; i < 19; i++) {
+            createTransaction(new TransactionRequest(checking.id(), null, DAY, DAY, new BigDecimal("-1.00"), "USD",
+                    "Coffee " + i, null, TransactionStatus.POSTED));
+        }
+
+        PageResponse page0 = listPage(0, 20);
+        PageResponse page1 = listPage(1, 20);
+
+        assertThat(page0.totalElements()).isEqualTo(21);
+        assertThat(page0.content()).hasSize(20);
+        assertThat(page1.content()).hasSize(1);
+        List<UUID> ids = new ArrayList<>(page0.content().stream().map(TransactionResponse::id).toList());
+        ids.addAll(page1.content().stream().map(TransactionResponse::id).toList());
+        assertThat(ids).doesNotHaveDuplicates()
+                .contains(transfer.outTransactionId(), transfer.inTransactionId());
+        assertThat(page0.content().getLast().transferId()).isEqualTo(transfer.id());
+        assertThat(page1.content().getFirst().transferId()).isEqualTo(transfer.id());
+    }
+
+    @Test
+    void updateCanMoveTransferToOtherAccounts() {
+        AccountResponse a = createAccount("A", CHECKING, "USD", "1000.00");
+        AccountResponse b = createAccount("B", SAVINGS, "USD", "0.00");
+        AccountResponse c = createCard("C", "-500.00");
+        TransferResponse created = createTransfer(new TransferRequest(a.id(), b.id(),
+                new BigDecimal("100.00"), DAY, DAY, null, TransactionStatus.POSTED));
+        assertBalances(a, "900.00", b, "100.00", c, "-500.00");
+
+        // A -> B becomes A -> C.
+        TransferResponse toC = updateTransfer(created.id(), new TransferRequest(a.id(), c.id(),
+                new BigDecimal("100.00"), DAY, DAY, null, TransactionStatus.POSTED));
+        assertThat(toC.toAccountId()).isEqualTo(c.id());
+        assertBalances(a, "900.00", b, "0.00", c, "-400.00");
+
+        // A -> C becomes B -> A.
+        TransferResponse reversed = updateTransfer(created.id(), new TransferRequest(b.id(), a.id(),
+                new BigDecimal("100.00"), DAY, DAY, null, TransactionStatus.POSTED));
+        assertThat(reversed.fromAccountId()).isEqualTo(b.id());
+        assertThat(reversed.toAccountId()).isEqualTo(a.id());
+        assertBalances(a, "1100.00", b, "-100.00", c, "-500.00");
+
+        deleteTransfer(created.id());
+        assertBalances(a, "1000.00", b, "0.00", c, "-500.00");
+    }
+
+    @Test
+    void pendingPostedPendingRoundTripRestoresBalances() {
+        AccountResponse checking = createAccount("Checking", CHECKING, "USD", "1000.00");
+        AccountResponse card = createCard("Visa", "-300.00");
+        TransferResponse created = createTransfer(new TransferRequest(checking.id(), card.id(),
+                new BigDecimal("200.00"), DAY, null, null, TransactionStatus.PENDING));
+        assertThat(balance(checking.id())).isEqualByComparingTo("1000.00");
+        assertThat(balance(card.id())).isEqualByComparingTo("-300.00");
+
+        TransferResponse posted = updateTransfer(created.id(), new TransferRequest(checking.id(), card.id(),
+                new BigDecimal("200.00"), DAY, DAY.plusDays(2), null, TransactionStatus.POSTED));
+        assertThat(posted.postDate()).isEqualTo(DAY.plusDays(2));
+        assertThat(balance(checking.id())).isEqualByComparingTo("800.00");
+        assertThat(balance(card.id())).isEqualByComparingTo("-100.00");
+
+        TransferResponse pending = updateTransfer(created.id(), new TransferRequest(checking.id(), card.id(),
+                new BigDecimal("200.00"), DAY, DAY.plusDays(2), null, TransactionStatus.PENDING));
+        assertThat(pending.postDate()).isNull();
+        assertThat(balance(checking.id())).isEqualByComparingTo("1000.00");
+        assertThat(balance(card.id())).isEqualByComparingTo("-300.00");
+    }
+
+    @Test
+    void deletingTheSourceAccountLeavesOnlyTheIncomingLeg() {
+        AccountResponse checking = createAccount("Checking", CHECKING, "USD", "1000.00");
+        AccountResponse card = createCard("Visa", "-300.00");
+        TransferResponse created = createTransfer(new TransferRequest(checking.id(), card.id(),
+                new BigDecimal("200.00"), DAY, DAY, null, TransactionStatus.POSTED));
+        assertThat(balance(card.id())).isEqualByComparingTo("-100.00");
+
+        client.delete()
+                .uri(base() + "/api/accounts/" + checking.id())
+                .header(HttpHeaders.AUTHORIZATION, bearer())
+                .retrieve()
+                .toBodilessEntity();
+
+        TransferResponse orphan = getTransfer(created.id());
+        assertThat(orphan.fromAccountId()).isNull();
+        assertThat(orphan.outTransactionId()).isNull();
+        assertThat(orphan.toAccountId()).isEqualTo(card.id());
+        assertThat(orphan.inTransactionId()).isEqualTo(created.inTransactionId());
+        assertThat(orphan.amount()).isEqualByComparingTo("200.00");
+
+        AccountResponse other = createAccount("Other", CHECKING, "USD", "0.00");
+        assertThatThrownBy(() -> updateTransfer(created.id(), new TransferRequest(other.id(), card.id(),
+                new BigDecimal("200.00"), DAY, DAY, null, TransactionStatus.POSTED)))
+                .isInstanceOf(HttpClientErrorException.Conflict.class);
+
+        deleteTransfer(created.id());
+        assertThat(balance(card.id())).isEqualByComparingTo("-300.00");
+        assertThat(balance(other.id())).isEqualByComparingTo("0.00");
     }
 
     @Test
@@ -368,6 +489,50 @@ class TransferControllerIT {
                 .body(request)
                 .retrieve()
                 .body(TransferResponse.class);
+    }
+
+    private TransferResponse getTransfer(UUID id) {
+        return client.get()
+                .uri(base() + "/api/transfers/" + id)
+                .header(HttpHeaders.AUTHORIZATION, bearer())
+                .retrieve()
+                .body(TransferResponse.class);
+    }
+
+    private TransferResponse updateTransfer(UUID id, TransferRequest request) {
+        return client.put()
+                .uri(base() + "/api/transfers/" + id)
+                .contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.AUTHORIZATION, bearer())
+                .body(request)
+                .retrieve()
+                .body(TransferResponse.class);
+    }
+
+    private void createTransaction(TransactionRequest request) {
+        client.post()
+                .uri(base() + "/api/transactions")
+                .contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.AUTHORIZATION, bearer())
+                .body(request)
+                .retrieve()
+                .toBodilessEntity();
+    }
+
+    private PageResponse listPage(int page, int size) {
+        return client.get()
+                .uri(base() + "/api/transactions?page=" + page + "&size=" + size)
+                .header(HttpHeaders.AUTHORIZATION, bearer())
+                .retrieve()
+                .body(new ParameterizedTypeReference<PageResponse>() {
+                });
+    }
+
+    private void assertBalances(AccountResponse a, String aBalance, AccountResponse b, String bBalance,
+            AccountResponse c, String cBalance) {
+        assertThat(balance(a.id())).as(a.name()).isEqualByComparingTo(aBalance);
+        assertThat(balance(b.id())).as(b.name()).isEqualByComparingTo(bBalance);
+        assertThat(balance(c.id())).as(c.name()).isEqualByComparingTo(cBalance);
     }
 
     private void deleteTransfer(UUID id) {
