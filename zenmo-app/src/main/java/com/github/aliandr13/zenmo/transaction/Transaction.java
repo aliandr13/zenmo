@@ -35,8 +35,8 @@ public class Transaction {
      */
     private UUID transferId;
     /**
-     * Account of the other leg of a transfer. Read-only: filled only by the list queries (joined from the other
-     * leg), {@code null} otherwise and never stored.
+     * Account of the other leg of a transfer. Read-only: filled by the list and get-by-id queries (joined from the
+     * other leg; {@code null} if that account was deleted), never stored.
      */
     private UUID counterpartAccountId;
 }

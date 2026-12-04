@@ -29,18 +29,20 @@ public class TransactionJdbcRepository implements TransactionRepository {
     private static final String DELETE_BY_ID = "DELETE FROM transactions WHERE id = ? AND user_id = ?";
     private static final String DELETE_BY_TRANSFER_ID =
             "DELETE FROM transactions WHERE transfer_id = ? AND user_id = ?";
-    private static final String GET_BY_ID_AND_USER = "SELECT * FROM transactions WHERE id = ? AND user_id = ?";
-    private static final String GET_BY_ID_AND_USER_FOR_UPDATE = GET_BY_ID_AND_USER + " FOR UPDATE";
+    // Postgres can't lock the nullable side of an outer join, so the locking read has no counterpart join.
+    private static final String GET_BY_ID_AND_USER_FOR_UPDATE =
+            "SELECT * FROM transactions WHERE id = ? AND user_id = ? FOR UPDATE";
     private static final String GET_BY_TRANSFER_ID_AND_USER =
             "SELECT * FROM transactions WHERE transfer_id = ? AND user_id = ? ORDER BY id";
     // Locks the legs in id order, so two requests on the same transfer cannot deadlock.
     private static final String GET_BY_TRANSFER_ID_AND_USER_FOR_UPDATE = GET_BY_TRANSFER_ID_AND_USER + " FOR UPDATE";
-    // List queries: each row plus the account of the other leg when the row is part of a transfer. The join is
-    // scoped to the user and uses transactions_transfer_id_idx.
+    // List and get-by-id queries: each row plus the account of the other leg when the row is part of a transfer.
+    // The join is scoped to the user and uses transactions_transfer_id_idx.
     private static final String SELECT_WITH_COUNTERPART =
             "SELECT t.*, p.account_id AS counterpart_account_id FROM transactions t "
                     + "LEFT JOIN transactions p ON p.transfer_id = t.transfer_id AND p.user_id = t.user_id "
                     + "AND p.id <> t.id ";
+    private static final String GET_BY_ID_AND_USER = SELECT_WITH_COUNTERPART + "WHERE t.id = ? AND t.user_id = ?";
     // Newest first, with a unique tie-breaker so LIMIT/OFFSET pages are deterministic (no row on two pages or on
     // none). Both legs of a transfer share date and created_at; sorting on the transfer id next keeps them adjacent.
     private static final String NEWEST_FIRST_PAGE = " ORDER BY t.transaction_date DESC, t.created_at DESC, "
@@ -106,7 +108,7 @@ public class TransactionJdbcRepository implements TransactionRepository {
 
     @Override
     public Optional<Transaction> findByIdAndUserId(UUID id, UUID userId) {
-        List<Transaction> list = jdbcTemplate.query(GET_BY_ID_AND_USER, ROW_MAPPER, id, userId);
+        List<Transaction> list = jdbcTemplate.query(GET_BY_ID_AND_USER, WITH_COUNTERPART_ROW_MAPPER, id, userId);
         return list.isEmpty() ? Optional.empty() : Optional.of(list.getFirst());
     }
 
@@ -181,16 +183,17 @@ public class TransactionJdbcRepository implements TransactionRepository {
         System.arraycopy(params, 0, queryParams, 0, params.length);
         queryParams[params.length] = size;
         queryParams[params.length + 1] = (long) page * size;
-        List<Transaction> content = jdbcTemplate.query(selectSql, LIST_ROW_MAPPER, queryParams);
+        List<Transaction> content = jdbcTemplate.query(selectSql, WITH_COUNTERPART_ROW_MAPPER, queryParams);
         return new PageImpl<>(content, PageRequest.of(page, size), total);
     }
 
     private static final RowMapper<Transaction> ROW_MAPPER = (rs, rowNum) -> map(rs).build();
 
     /**
-     * For the list queries ({@link #SELECT_WITH_COUNTERPART}), which also return {@code counterpart_account_id}.
+     * For the queries built on {@link #SELECT_WITH_COUNTERPART} (list, get by id), which also return
+     * {@code counterpart_account_id}.
      */
-    private static final RowMapper<Transaction> LIST_ROW_MAPPER = (rs, rowNum) -> map(rs)
+    private static final RowMapper<Transaction> WITH_COUNTERPART_ROW_MAPPER = (rs, rowNum) -> map(rs)
             .counterpartAccountId(toUuid(rs.getString("counterpart_account_id")))
             .build();
 

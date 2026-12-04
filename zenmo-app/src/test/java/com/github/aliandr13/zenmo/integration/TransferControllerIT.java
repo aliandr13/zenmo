@@ -104,6 +104,14 @@ class TransferControllerIT {
         assertThat(datePage.content()).hasSize(1);
         assertThat(datePage.content().getFirst().counterpartAccountId()).isNotNull();
 
+        TransactionResponse outById = client.get()
+                .uri(base() + "/api/transactions/" + created.outTransactionId())
+                .header(HttpHeaders.AUTHORIZATION, bearer())
+                .retrieve()
+                .body(TransactionResponse.class);
+        assertThat(outById.transferId()).isEqualTo(created.id());
+        assertThat(outById.counterpartAccountId()).isEqualTo(card.id());
+
         TransferResponse gotten = client.get()
                 .uri(base() + "/api/transfers/" + created.id())
                 .header(HttpHeaders.AUTHORIZATION, bearer())
