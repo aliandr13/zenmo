@@ -16,6 +16,7 @@ import com.github.aliandr13.zenmo.utils.StringUtils;
 import com.github.aliandr13.zenmo.utils.UuidUtils;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -75,7 +76,8 @@ public class TransferService {
                 request.fromAccountId(), request.toAccountId(), request.status());
         String currency = validate("create", null, request, user, Set.of());
         UUID transferId = UuidUtils.uuidV7();
-        Instant now = Instant.now();
+        // Microseconds, as stored (TIMESTAMPTZ), so the response matches a later read.
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
         Transaction out = leg(UuidUtils.uuidV7(), transferId, user.userId(), request.fromAccountId(),
                 request.amount().negate(), currency, request, now);
         Transaction in = leg(UuidUtils.uuidV7(), transferId, user.userId(), request.toAccountId(),

@@ -13,6 +13,7 @@ import com.github.aliandr13.zenmo.utils.StringUtils;
 import com.github.aliandr13.zenmo.utils.UuidUtils;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
@@ -98,7 +99,9 @@ public class TransactionService {
         CurrentUser user = authFacade.currentUser();
         log.info("Transaction create requested: account={}, status={}", request.accountId(), request.status());
         validate("create", null, request, user);
-        Transaction txn = toTransaction(UuidUtils.uuidV7(), user.userId(), request, Instant.now());
+        // Microseconds, as stored (TIMESTAMPTZ), so the response matches a later read.
+        Transaction txn = toTransaction(UuidUtils.uuidV7(), user.userId(), request,
+                Instant.now().truncatedTo(ChronoUnit.MICROS));
         transactionRepository.save(txn);
         new BalanceChanges().add(txn).applyTo(accountRepository, user.userId());
         log.info("Transaction created: id={}, account={}, status={}, postDate={}, balanceAdjusted={}",

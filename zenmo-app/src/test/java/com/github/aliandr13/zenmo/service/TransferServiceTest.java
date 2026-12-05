@@ -93,6 +93,8 @@ class TransferServiceTest {
         assertThat(response.amount()).isEqualByComparingTo("200.00");
         assertThat(response.currency()).isEqualTo("USD");
         assertThat(response.status()).isEqualTo(TransactionStatus.POSTED);
+        // Stored as TIMESTAMPTZ (microseconds); Linux clocks have nanoseconds, so it must be truncated.
+        assertThat(response.createdAt().getNano() % 1000).isZero();
     }
 
     @Test
