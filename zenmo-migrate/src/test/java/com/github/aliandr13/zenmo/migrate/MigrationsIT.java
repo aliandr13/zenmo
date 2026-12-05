@@ -1,0 +1,156 @@
+package com.github.aliandr13.zenmo.migrate;
+
+import java.math.BigDecimal;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/**
+ * Runs all Flyway migrations through {@link MigrateMain} on a real PostgreSQL and checks the Postgres-only parts of
+ * the schema that the app's H2 tests can't (partial unique indexes, check constraints, {@code uuidv7()}).
+ * Skipped when Docker isn't available.
+ */
+@Testcontainers(disabledWithoutDocker = true)
+class MigrationsIT {
+
+    /** Seeded by V6. */
+    private static final UUID TEST_USER = UUID.fromString("3e1fdcdf-3031-431a-ba1e-04cd08d5a8fa");
+
+    @Container
+    private static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:18");
+
+    private static UUID checking;
+    private static UUID card;
+
+    @BeforeAll
+    static void migrate() throws SQLException {
+        System.setProperty("zenmo.datasource.url", POSTGRES.getJdbcUrl());
+        System.setProperty("zenmo.datasource.username", POSTGRES.getUsername());
+        System.setProperty("zenmo.datasource.password", POSTGRES.getPassword());
+        MigrateMain.main(new String[0]);
+
+        checking = insertAccount("Checking", "CHECKING");
+        card = insertAccount("Visa", "CREDIT");
+    }
+
+    @Test
+    void allMigrationsApplied() throws SQLException {
+        try (Connection c = connect(); Statement st = c.createStatement();
+                ResultSet rs = st.executeQuery(
+                        "SELECT count(*), bool_and(success) FROM flyway_schema_history WHERE version IS NOT NULL")) {
+            rs.next();
+            assertThat(rs.getInt(1)).isEqualTo(6);
+            assertThat(rs.getBoolean(2)).isTrue();
+        }
+    }
+
+    @Test
+    void transferIndexesExist() throws SQLException {
+        try (Connection c = connect(); Statement st = c.createStatement();
+                ResultSet rs = st.executeQuery("""
+                        SELECT indexname FROM pg_indexes
+                        WHERE tablename = 'transactions' AND indexname LIKE 'transactions_transfer%'
+                        ORDER BY indexname
+                        """)) {
+            StringBuilder names = new StringBuilder();
+            while (rs.next()) {
+                names.append(rs.getString(1)).append(' ');
+            }
+            assertThat(names.toString().trim()).isEqualTo(
+                    "transactions_transfer_id_idx transactions_transfer_in_idx transactions_transfer_out_idx");
+        }
+    }
+
+    @Test
+    void transferAllowsOneOutgoingAndOneIncomingLeg() throws SQLException {
+        UUID transferId = UUID.randomUUID();
+        insertLeg(transferId, checking, "-10.00", null);
+        insertLeg(transferId, card, "10.00", null);
+
+        assertSqlState("23505", () -> insertLeg(transferId, checking, "-5.00", null));
+        assertSqlState("23505", () -> insertLeg(transferId, card, "5.00", null));
+    }
+
+    @Test
+    void regularTransactionsAreNotLimitedByTransferIndexes() throws SQLException {
+        insertLeg(null, checking, "-1.00", null);
+        insertLeg(null, checking, "-1.00", null);
+    }
+
+    @Test
+    void transferLegCannotHaveCategoryOrZeroAmount() throws SQLException {
+        UUID category = UUID.randomUUID();
+        try (Connection c = connect(); PreparedStatement ps = c.prepareStatement(
+                "INSERT INTO category (id, user_id, name) VALUES (?, ?, 'Food')")) {
+            ps.setObject(1, category);
+            ps.setObject(2, TEST_USER);
+            ps.executeUpdate();
+        }
+
+        assertSqlState("23514", () -> insertLeg(UUID.randomUUID(), checking, "-1.00", category));
+        assertSqlState("23514", () -> insertLeg(UUID.randomUUID(), checking, "0.00", null));
+        insertLeg(null, checking, "-1.00", category);
+    }
+
+    private interface SqlAction {
+        void run() throws SQLException;
+    }
+
+    private static void assertSqlState(String sqlState, SqlAction action) {
+        assertThatThrownBy(action::run)
+                .isInstanceOf(SQLException.class)
+                .satisfies(e -> assertThat(((SQLException) e).getSQLState()).isEqualTo(sqlState));
+    }
+
+    private static UUID insertAccount(String name, String type) throws SQLException {
+        UUID id = UUID.randomUUID();
+        boolean credit = "CREDIT".equals(type);
+        try (Connection c = connect(); PreparedStatement ps = c.prepareStatement(
+                """
+                INSERT INTO account (id, user_id, name, type, currency, payment_due_day, closing_day)
+                VALUES (?, ?, ?, ?, 'USD', ?, ?)
+                """)) {
+            ps.setObject(1, id);
+            ps.setObject(2, TEST_USER);
+            ps.setString(3, name);
+            ps.setString(4, type);
+            ps.setObject(5, credit ? 10 : null, java.sql.Types.INTEGER);
+            ps.setObject(6, credit ? 5 : null, java.sql.Types.INTEGER);
+            ps.executeUpdate();
+        }
+        return id;
+    }
+
+    /** Inserts a transaction without an id, so the {@code uuidv7()} default is used. */
+    private static void insertLeg(UUID transferId, UUID accountId, String amount, UUID categoryId)
+            throws SQLException {
+        try (Connection c = connect(); PreparedStatement ps = c.prepareStatement(
+                """
+                INSERT INTO transactions (user_id, account_id, category_id, transaction_date, amount, currency, status,
+                                          transfer_id)
+                VALUES (?, ?, ?, CURRENT_DATE, ?, 'USD', 'PENDING', ?)
+                """)) {
+            ps.setObject(1, TEST_USER);
+            ps.setObject(2, accountId);
+            ps.setObject(3, categoryId);
+            ps.setBigDecimal(4, new BigDecimal(amount));
+            ps.setObject(5, transferId);
+            ps.executeUpdate();
+        }
+    }
+
+    private static Connection connect() throws SQLException {
+        return DriverManager.getConnection(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+    }
+}

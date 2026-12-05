@@ -10,6 +10,7 @@ import com.github.aliandr13.zenmo.security.AuthFacade;
 import com.github.aliandr13.zenmo.security.CurrentUser;
 import com.github.aliandr13.zenmo.utils.StringUtils;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
@@ -76,7 +77,7 @@ public class CategoryService {
                 name,
                 request.parentId(),
                 request.color(),
-                Instant.now()
+                Instant.now().truncatedTo(ChronoUnit.MICROS) // as stored (TIMESTAMPTZ)
         );
         try {
             categoryRepository.save(category);

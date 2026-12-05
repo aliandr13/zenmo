@@ -1,0 +1,213 @@
+package com.github.aliandr13.zenmo.transfer;
+
+import com.github.aliandr13.zenmo.account.Account;
+import com.github.aliandr13.zenmo.common.ConflictException;
+import com.github.aliandr13.zenmo.common.NotFoundException;
+import com.github.aliandr13.zenmo.repository.AccountRepository;
+import com.github.aliandr13.zenmo.security.AuthFacade;
+import com.github.aliandr13.zenmo.security.CurrentUser;
+import com.github.aliandr13.zenmo.transaction.BalanceChanges;
+import com.github.aliandr13.zenmo.transaction.Transaction;
+import com.github.aliandr13.zenmo.transaction.TransactionRepository;
+import com.github.aliandr13.zenmo.transaction.TransactionStatus;
+import com.github.aliandr13.zenmo.transfer.dto.TransferRequest;
+import com.github.aliandr13.zenmo.transfer.dto.TransferResponse;
+import com.github.aliandr13.zenmo.utils.StringUtils;
+import com.github.aliandr13.zenmo.utils.UuidUtils;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Application service for transfers between two accounts of the current user.
+ *
+ * <p>A transfer is stored as two transaction rows ("legs") sharing one {@code transferId}: the outgoing leg on the
+ * source account (negative amount) and the incoming leg on the destination account (positive amount). Both legs have
+ * the same status, dates and description and no category or merchant, so they move both balances when POSTED and
+ * are not spending or income. Legs can only be changed through this service.
+ */
+@Slf4j
+@Service
+public class TransferService {
+
+    private final TransactionRepository transactionRepository;
+    private final AccountRepository accountRepository;
+    private final AuthFacade authFacade;
+
+    /**
+     * Constructor.
+     */
+    public TransferService(
+            TransactionRepository transactionRepository,
+            AccountRepository accountRepository,
+            AuthFacade authFacade) {
+        this.transactionRepository = transactionRepository;
+        this.accountRepository = accountRepository;
+        this.authFacade = authFacade;
+    }
+
+    /**
+     * Returns a transfer of the current user by id.
+     */
+    @Transactional(readOnly = true)
+    public TransferResponse get(UUID id) {
+        CurrentUser user = authFacade.currentUser();
+        List<Transaction> legs = transactionRepository.findByTransferIdAndUserId(id, user.userId());
+        if (legs.isEmpty()) {
+            throw new NotFoundException("Transfer not found");
+        }
+        return TransferResponse.from(id, legs);
+    }
+
+    /**
+     * Creates a transfer for the current user. If it is POSTED, the amount is subtracted from the source account and
+     * added to the destination account in the same database transaction.
+     */
+    @Transactional
+    public TransferResponse create(TransferRequest request) {
+        CurrentUser user = authFacade.currentUser();
+        log.info("Transfer create requested: from={}, to={}, status={}",
+                request.fromAccountId(), request.toAccountId(), request.status());
+        String currency = validate("create", null, request, user, Set.of());
+        UUID transferId = UuidUtils.uuidV7();
+        // Microseconds, as stored (TIMESTAMPTZ), so the response matches a later read.
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        Transaction out = leg(UuidUtils.uuidV7(), transferId, user.userId(), request.fromAccountId(),
+                request.amount().negate(), currency, request, now);
+        Transaction in = leg(UuidUtils.uuidV7(), transferId, user.userId(), request.toAccountId(),
+                request.amount(), currency, request, now);
+        transactionRepository.save(out);
+        transactionRepository.save(in);
+        new BalanceChanges().add(out).add(in).applyTo(accountRepository, user.userId());
+        log.info("Transfer created: id={}, from={}, to={}, status={}, postDate={}",
+                transferId, out.getAccountId(), in.getAccountId(), out.getStatus(), out.getPostDate());
+        return TransferResponse.from(transferId, List.of(out, in));
+    }
+
+    /**
+     * Updates a transfer of the current user: the balance effect of the old version is reversed and the effect of
+     * the new one applied (status, amount and account changes). Both legs are locked while they are read.
+     *
+     * <p>A transfer that lost a leg (its account was deleted) cannot be updated (409); it can still be deleted.
+     */
+    @Transactional
+    public TransferResponse update(UUID id, TransferRequest request) {
+        CurrentUser user = authFacade.currentUser();
+        log.info("Transfer update requested: id={}, from={}, to={}, status={}",
+                id, request.fromAccountId(), request.toAccountId(), request.status());
+        List<Transaction> legs = transactionRepository.findByTransferIdAndUserIdForUpdate(id, user.userId());
+        if (legs.isEmpty()) {
+            throw rejected("update", id, new NotFoundException("Transfer not found"));
+        }
+        if (legs.size() != 2) {
+            throw rejected("update", id, new ConflictException(
+                    "This transfer is incomplete because one of its accounts was deleted; delete it instead"));
+        }
+        Transaction oldOut = legs.stream().filter(t -> t.getAmount().signum() < 0).findFirst().orElseThrow();
+        Transaction oldIn = legs.stream().filter(t -> t.getAmount().signum() > 0).findFirst().orElseThrow();
+        String currency = validate("update", id, request, user, Set.of(oldOut.getAccountId(), oldIn.getAccountId()));
+        Transaction out = leg(oldOut.getId(), id, user.userId(), request.fromAccountId(),
+                request.amount().negate(), currency, request, oldOut.getCreatedAt());
+        Transaction in = leg(oldIn.getId(), id, user.userId(), request.toAccountId(),
+                request.amount(), currency, request, oldIn.getCreatedAt());
+        if (transactionRepository.update(out) == 0 || transactionRepository.update(in) == 0) {
+            throw rejected("update", id, new NotFoundException("Transfer not found"));
+        }
+        new BalanceChanges().reverse(oldOut).reverse(oldIn).add(out).add(in)
+                .applyTo(accountRepository, user.userId());
+        log.info("Transfer updated: id={}, from={} -> {}, to={} -> {}, status={} -> {}",
+                id, oldOut.getAccountId(), out.getAccountId(), oldIn.getAccountId(), in.getAccountId(),
+                oldOut.getStatus(), out.getStatus());
+        return TransferResponse.from(id, List.of(out, in));
+    }
+
+    /**
+     * Deletes a transfer of the current user and reverses its balance effect (if POSTED). Idempotent: a missing
+     * transfer (or one of another user) is a no-op.
+     */
+    @Transactional
+    public void delete(UUID id) {
+        CurrentUser user = authFacade.currentUser();
+        log.info("Transfer delete requested: id={}", id);
+        List<Transaction> legs = transactionRepository.findByTransferIdAndUserIdForUpdate(id, user.userId());
+        if (legs.isEmpty()) {
+            log.info("Transfer delete no-op (not found for user): id={}", id);
+            return;
+        }
+        transactionRepository.deleteByTransferIdAndUserId(id, user.userId());
+        BalanceChanges changes = new BalanceChanges();
+        legs.forEach(changes::reverse);
+        changes.applyTo(accountRepository, user.userId());
+        log.info("Transfer deleted: id={}, legs={}, status={}", id, legs.size(), legs.getFirst().getStatus());
+    }
+
+    /**
+     * Checks the accounts (different, both the user's, not archived unless already used by this transfer, same
+     * currency) and the post date rules. Returns the currency of the transfer.
+     */
+    private String validate(String operation, UUID transferId, TransferRequest request, CurrentUser user,
+            Set<UUID> currentAccountIds) {
+        if (request.fromAccountId().equals(request.toAccountId())) {
+            throw rejected(operation, transferId,
+                    new IllegalArgumentException("Cannot transfer to the same account"));
+        }
+        Account from = accountRepository.findByIdAndUserId(request.fromAccountId(), user.userId())
+                .orElseThrow(() -> rejected(operation, transferId, new NotFoundException("Source account not found")));
+        Account to = accountRepository.findByIdAndUserId(request.toAccountId(), user.userId())
+                .orElseThrow(() -> rejected(operation, transferId,
+                        new NotFoundException("Destination account not found")));
+        if (from.isArchived() && !currentAccountIds.contains(from.getId())) {
+            throw rejected(operation, transferId,
+                    new IllegalArgumentException("Cannot transfer from an archived account"));
+        }
+        if (to.isArchived() && !currentAccountIds.contains(to.getId())) {
+            throw rejected(operation, transferId,
+                    new IllegalArgumentException("Cannot transfer to an archived account"));
+        }
+        if (!from.getCurrency().equalsIgnoreCase(to.getCurrency())) {
+            throw rejected(operation, transferId, new IllegalArgumentException(
+                    "Transfers between different currencies are not supported ("
+                            + from.getCurrency() + " to " + to.getCurrency() + ")"));
+        }
+        if (request.status() == TransactionStatus.POSTED && request.postDate() == null) {
+            throw rejected(operation, transferId,
+                    new IllegalArgumentException("Posted date is required when status is POSTED"));
+        }
+        if (request.status() == TransactionStatus.POSTED && request.postDate().isBefore(request.transactionDate())) {
+            throw rejected(operation, transferId,
+                    new IllegalArgumentException("Posted date cannot be before the transaction date"));
+        }
+        return from.getCurrency();
+    }
+
+    private static <E extends RuntimeException> E rejected(String operation, UUID transferId, E ex) {
+        log.warn("Transfer {} rejected: id={}: {}", operation, transferId, ex.getMessage());
+        return ex;
+    }
+
+    /**
+     * Builds one leg. A PENDING transfer never keeps a post date.
+     */
+    private static Transaction leg(UUID id, UUID transferId, UUID userId, UUID accountId, BigDecimal amount,
+            String currency, TransferRequest request, Instant createdAt) {
+        return Transaction.builder()
+                .id(id)
+                .userId(userId)
+                .accountId(accountId)
+                .transactionDate(request.transactionDate())
+                .postDate(request.status() == TransactionStatus.POSTED ? request.postDate() : null)
+                .amount(amount)
+                .currency(currency)
+                .description(StringUtils.trimToNull(request.description()))
+                .status(request.status())
+                .createdAt(createdAt)
+                .transferId(transferId)
+                .build();
+    }
+}

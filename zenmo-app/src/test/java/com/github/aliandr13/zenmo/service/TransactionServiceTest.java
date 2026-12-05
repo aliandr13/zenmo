@@ -2,6 +2,7 @@ package com.github.aliandr13.zenmo.service;
 
 import com.github.aliandr13.zenmo.account.Account;
 import com.github.aliandr13.zenmo.account.AccountType;
+import com.github.aliandr13.zenmo.common.ConflictException;
 import com.github.aliandr13.zenmo.common.NotFoundException;
 import com.github.aliandr13.zenmo.repository.AccountRepository;
 import com.github.aliandr13.zenmo.repository.CategoryRepository;
@@ -80,7 +81,9 @@ class TransactionServiceTest {
                 "desc",
                 "merchant",
                 TransactionStatus.PENDING,
-                Instant.now()
+                Instant.now(),
+                null,
+                null
         );
         given(transactionRepository.findByUserIdAndAccountIdOrderByTransactionDateDescCreatedAtDesc(
                 userId, accountId, pageable))
@@ -177,7 +180,9 @@ class TransactionServiceTest {
                 "desc",
                 "merchant",
                 TransactionStatus.PENDING,
-                Instant.now()
+                Instant.now(),
+                null,
+                null
         );
         given(transactionRepository.findByIdAndUserId(txnId, userId)).willReturn(Optional.of(txn));
 
@@ -519,9 +524,60 @@ class TransactionServiceTest {
 
         transactionService.update(txnId, request(accountId, "-80.00", "USD", TransactionStatus.POSTED));
 
-        InOrder inOrder = inOrder(accountRepository);
-        inOrder.verify(accountRepository).adjustBalance(accountId, userId, new BigDecimal("50.00"));
-        inOrder.verify(accountRepository).adjustBalance(accountId, userId, new BigDecimal("-80.00"));
+        // The reversal (+50) and the new amount (-80) are netted into one change.
+        verify(accountRepository).adjustBalance(accountId, userId, new BigDecimal("-30.00"));
+        verify(accountRepository).adjustBalance(any(), any(), any());
+    }
+
+    @Test
+    void updatePostedWithoutBalanceChangeDoesNotAdjust() {
+        UUID userId = UUID.randomUUID();
+        UUID accountId = UUID.randomUUID();
+        UUID txnId = UUID.randomUUID();
+        givenUser(userId);
+        given(transactionRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.of(
+                txn(txnId, userId, accountId, "-50.00", TransactionStatus.POSTED)));
+        givenAccount(accountId, userId, AccountType.CHECKING, "USD");
+        given(transactionRepository.update(any(Transaction.class))).willReturn(1);
+
+        transactionService.update(txnId, request(accountId, "-50.00", "USD", TransactionStatus.POSTED, "new"));
+
+        verify(accountRepository, never()).adjustBalance(any(), any(), any());
+    }
+
+    @Test
+    void updateRejectsTransferLegWithConflict() {
+        UUID userId = UUID.randomUUID();
+        UUID accountId = UUID.randomUUID();
+        UUID txnId = UUID.randomUUID();
+        givenUser(userId);
+        Transaction leg = txn(txnId, userId, accountId, "-50.00", TransactionStatus.POSTED);
+        leg.setTransferId(UUID.randomUUID());
+        given(transactionRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.of(leg));
+
+        assertThatThrownBy(() -> transactionService.update(
+                txnId, request(accountId, "-80.00", "USD", TransactionStatus.POSTED)))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("part of a transfer");
+
+        verify(transactionRepository, never()).update(any());
+        verify(accountRepository, never()).adjustBalance(any(), any(), any());
+    }
+
+    @Test
+    void deleteRejectsTransferLegWithConflict() {
+        UUID userId = UUID.randomUUID();
+        UUID txnId = UUID.randomUUID();
+        givenUser(userId);
+        Transaction leg = txn(txnId, userId, UUID.randomUUID(), "50.00", TransactionStatus.POSTED);
+        leg.setTransferId(UUID.randomUUID());
+        given(transactionRepository.findByIdAndUserIdForUpdate(txnId, userId)).willReturn(Optional.of(leg));
+
+        assertThatThrownBy(() -> transactionService.delete(txnId))
+                .isInstanceOf(ConflictException.class);
+
+        verify(transactionRepository, never()).deleteByIdAndUserId(any(), any());
+        verify(accountRepository, never()).adjustBalance(any(), any(), any());
     }
 
     @Test
@@ -767,7 +823,9 @@ class TransactionServiceTest {
                 "desc",
                 null,
                 status,
-                Instant.now()
+                Instant.now(),
+                null,
+                null
         );
     }
 }

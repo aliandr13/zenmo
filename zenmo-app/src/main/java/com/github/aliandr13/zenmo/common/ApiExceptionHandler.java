@@ -9,6 +9,7 @@ import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
@@ -141,6 +142,19 @@ public class ApiExceptionHandler {
         log.warn("Data integrity violation at {}: {}", request.getRequestURI(),
                 ex.getMostSpecificCause().getMessage());
         return error(HttpStatus.BAD_REQUEST, "Invalid data", request.getRequestURI(), null);
+    }
+
+    /**
+     * Handles a transaction the database aborted because of a lock conflict with a concurrent request: a deadlock
+     * (e.g. deleting an account while one of its transfers is changed), a lock timeout or a serialization failure.
+     * Nothing was saved, and the same request normally succeeds when retried.
+     */
+    @ExceptionHandler(PessimisticLockingFailureException.class)
+    public ResponseEntity<ApiError> handleLockingFailure(
+            PessimisticLockingFailureException ex, HttpServletRequest request) {
+        log.warn("Lock conflict at {}: {}", request.getRequestURI(), ex.getMostSpecificCause().getMessage());
+        return error(HttpStatus.CONFLICT, "The data was changed by another request at the same time. Please retry.",
+                request.getRequestURI(), null);
     }
 
     /**

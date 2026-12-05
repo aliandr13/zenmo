@@ -1,6 +1,7 @@
 package com.github.aliandr13.zenmo.transaction.dto;
 
 import com.github.aliandr13.zenmo.transaction.TransactionStatus;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -16,7 +17,10 @@ public record TransactionRequest(
         UUID categoryId,
         @NotNull LocalDate transactionDate,
         LocalDate postDate,
-        @NotNull BigDecimal amount,
+        // NUMERIC(19, 2): more decimals would be rounded in the row but not in the balance update.
+        @NotNull
+        @Digits(integer = 17, fraction = 2, message = "must have at most 2 decimal places")
+        BigDecimal amount,
         @NotBlank @Size(min = 3, max = 3) String currency,
         @Size(max = 500) String description,
         @Size(max = 200) String merchant,

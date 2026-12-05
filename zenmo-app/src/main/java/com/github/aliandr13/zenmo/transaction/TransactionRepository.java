@@ -2,6 +2,7 @@ package com.github.aliandr13.zenmo.transaction;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -54,13 +55,32 @@ public interface TransactionRepository {
     Optional<Transaction> findByIdAndUserIdForUpdate(UUID id, UUID userId);
 
     /**
-     * Saves a transaction.
+     * Returns the legs of a transfer of the user, ordered by id (empty if there is no such transfer; one leg if the
+     * other leg's account was deleted).
+     */
+    List<Transaction> findByTransferIdAndUserId(UUID transferId, UUID userId);
+
+    /**
+     * Like {@link #findByTransferIdAndUserId}, but locks the legs ({@code SELECT ... FOR UPDATE}, in id order) until
+     * the surrounding transaction ends. Must be called inside a transaction.
+     */
+    List<Transaction> findByTransferIdAndUserIdForUpdate(UUID transferId, UUID userId);
+
+    /**
+     * Deletes all legs of a transfer of the user.
+     *
+     * @return the number of rows deleted
+     */
+    int deleteByTransferIdAndUserId(UUID transferId, UUID userId);
+
+    /**
+     * Saves a transaction (including its {@code transferId}).
      */
     void save(Transaction txn);
 
     /**
      * Updates the editable fields of an existing transaction owned by {@code txn.getUserId()}.
-     * {@code id}, {@code userId} and {@code createdAt} are not changed.
+     * {@code id}, {@code userId}, {@code createdAt} and {@code transferId} are not changed.
      *
      * @return the number of rows updated (0 if the transaction no longer exists)
      */

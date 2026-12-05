@@ -8,7 +8,9 @@ import java.time.LocalDate;
 import java.util.UUID;
 
 /**
- * Response DTO for a transaction.
+ * Response DTO for a transaction. For one leg of a transfer, {@code transferId} is set and
+ * {@code counterpartAccountId} is the account of the other leg ({@code null} if that account was deleted). Responses of
+ * create/update of a regular transaction have both {@code null}.
  */
 public record TransactionResponse(
         UUID id,
@@ -21,7 +23,9 @@ public record TransactionResponse(
         String description,
         String merchant,
         TransactionStatus status,
-        Instant createdAt
+        Instant createdAt,
+        UUID transferId,
+        UUID counterpartAccountId
 ) {
     /**
      * Builds a response from an entity.
@@ -38,7 +42,9 @@ public record TransactionResponse(
                 t.getDescription(),
                 t.getMerchant(),
                 t.getStatus(),
-                t.getCreatedAt()
+                t.getCreatedAt(),
+                t.getTransferId(),
+                t.getCounterpartAccountId()
         );
     }
 }

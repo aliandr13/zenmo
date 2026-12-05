@@ -13,6 +13,7 @@ import com.github.aliandr13.zenmo.transaction.TransactionRepository;
 import com.github.aliandr13.zenmo.utils.StringUtils;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -91,7 +92,7 @@ public class AccountService {
                 .paymentDueDay(schedule.paymentDueDay())
                 .closingDay(schedule.closingDay())
                 .archived(false)
-                .createdAt(Instant.now())
+                .createdAt(Instant.now().truncatedTo(ChronoUnit.MICROS)) // as stored (TIMESTAMPTZ)
                 .build();
         try {
             accountRepository.save(account);

@@ -3,11 +3,16 @@ package com.github.aliandr13.zenmo.common;
 import com.github.aliandr13.zenmo.auth.InvalidRefreshTokenException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
+import java.sql.SQLException;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.support.SQLErrorCodeSQLExceptionTranslator;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
 import org.springframework.security.authentication.BadCredentialsException;
@@ -167,6 +172,31 @@ class ApiExceptionHandlerTest {
         assertThat(body.status()).isEqualTo(HttpStatus.CONFLICT.value());
         assertThat(body.path()).isEqualTo("/api/categories");
         assertThat(body.message()).isEqualTo("A record with these values already exists");
+    }
+
+    @Test
+    void handleLockingFailureReturnsConflictAskingToRetry() {
+        CannotAcquireLockException ex = new CannotAcquireLockException("deadlock detected",
+                new SQLException("ERROR: deadlock detected", "40P01"));
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        given(request.getRequestURI()).willReturn("/api/transfers/1");
+
+        ResponseEntity<ApiError> response = handler.handleLockingFailure(ex, request);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        ApiError body = response.getBody();
+        assertThat(body).isNotNull();
+        assertThat(body.path()).isEqualTo("/api/transfers/1");
+        assertThat(body.message()).isEqualTo("The data was changed by another request at the same time. Please retry.");
+    }
+
+    @Test
+    void postgresDeadlockIsTranslatedToLockingFailure() {
+        // JdbcTemplate's translator for PostgreSQL maps SQLSTATE 40P01 (deadlock_detected).
+        DataAccessException translated = new SQLErrorCodeSQLExceptionTranslator("PostgreSQL")
+                .translate("update", "UPDATE account", new SQLException("ERROR: deadlock detected", "40P01"));
+
+        assertThat(translated).isInstanceOf(PessimisticLockingFailureException.class);
     }
 
     @Test
